@@ -61,7 +61,8 @@ SDATA ____/~~~~~\___< S3>< S2>...<C0>< P ><A7>...<A0>< P ><D7>...< P >          
 - **Address / data frame** [R3]: 8 bits MSB first + parity.
 - **Parity** [R3]: odd - the number of ones in the frame including `P` is odd.
 - **Bus park cycle (BPC)** [R4]: one SCLK cycle; the current SDATA driver
-  drives 0 while SCLK is high and releases SDATA at the falling edge.
+  drives 0 while SCLK is high and releases SDATA at the falling edge. What
+  the monitor demands of it is in "Bus park and ownership" below.
 - **Write**: SSC, command frame, address frame(s), data frame(s), master BPC.
 - **Read** [R4 for the hand-over; turnaround details are an **assumption**]:
 
@@ -77,7 +78,50 @@ SDATA ... <A0>< P >  <0>z   <D7><D6> ... < P >  <0>z
   lower rate and sample on the following rising edge (SREAD). Modelled as
   `cfg.half_speed_read`: read data frames at half the SCLK rate, sampled at
   the next rising edge; the RTL slave needs no change (it reacts to edges).
-  Whether the spec halves exactly or allows any lower rate: not known (R1).
+  Whether the spec halves exactly or allows any lower rate: not known (R1);
+  this model (**assumption**) requires every data bit period - rising edge
+  to the next rising edge, the last one ending at the slave's BPC - to be
+  either the command period P (full speed) or 2*P (half speed) within
+  `cfg.rate_tol_pct` (10 %; in simulation the periods are whole TB clocks,
+  so with P = 4 clocks only 4 and 8 pass), the same for every bit of the
+  read. The intervals at the command rate around the data - the master's
+  turnaround BPC before the first data bit and the slave's BPC after the
+  last - are not data bit periods and are excluded. Anything else (1.25x,
+  1.5x, 3x, a mix of rates, one slow bit) is an irregular read data clock.
+  At half speed the monitor takes each bit at the rising edge that ends it
+  (where the half-speed master samples), checks it equals the falling-edge
+  value, and the scoreboard compares those bytes with the ones the master
+  driver returned.
+
+### Bus park and ownership (checks of this model)
+
+The monitor records, for every bit, the enables of all SDATA drivers
+(`oe_all`) at every TB clock while SCLK is high, the value at the falling
+edge and the enables after it. With `cfg.drv_lat` = 1 TB clock (the RTL
+slaves oversample SCLK, so they turn their enable on one clock after a
+rising edge and off one clock after a falling edge; the master switches in
+the same clock as SCLK):
+
+- **Owner of a bit**: master frames and the master's BPC - the master, for
+  the whole high phase, nobody else. The slave's read data - the driver of
+  the first data bit (after `drv_lat`), the same driver for every following
+  bit and the slave's BPC; when the first data bit is undriven no slave
+  answered (passive NRF) and every bit, the BPC included, must stay
+  undriven. The scoreboard knows which case applies (`item.slv_drv` must
+  be non-zero exactly for a read to a present USID without a parity error
+  in its command/address frames), so an actively driven NRF and the bus
+  keeper's 0 are told apart.
+- **BPC violations** (counted per class in `mon.n_park[]`, a UVM_ERROR
+  unless `cfg.chk_park` is cleared): `MISSING` - the owner is never enabled
+  while SCLK is high (the line is only held by the bus keeper, even if that
+  reads 0; an owner still enabled from the previous bit at the rising edge
+  and gone before the falling edge counts as `EARLY`); `WRONG_OWNER` - any
+  other driver is enabled; `EARLY` - the owner is not enabled through the
+  whole high phase up to the falling edge; `LATE` - a driver of the BPC is
+  still enabled `drv_lat` clocks after the falling edge. An actively driven
+  BPC must be 0. This is ODVE's electrical model: the release latency
+  allowed by the MIPI specification was not available (R1) and is an
+  **assumption** here.
 
 ## 4. Command sequences
 
@@ -126,7 +170,7 @@ Register 0 Write sets register 0 to `{0, D[6:0]}` (bit 7 cleared:
 | Parity error in a write data frame | that frame and the following ones are dropped; earlier frames are written (the RTL slave writes each frame as it arrives) | **assumption** |
 | Write to an unimplemented register | ignored | **assumption** |
 | SSC inside a sequence | the slaves restart on it; the monitor reports an aborted sequence | **assumption** |
-| Contention, data change at the sampling edge, wrong driver, non-zero BPC | monitor errors | model checks |
+| Contention, data change at the sampling edge, wrong driver of a bit, BPC missing / wrong owner / released early or late, non-zero BPC, irregular read data clock | monitor errors | model checks (3) |
 
 ## 6. Timing parameters the agent models
 
@@ -135,6 +179,9 @@ Register 0 Write sets register 0 to `{0, D[6:0]}` (bit 7 cleared:
 | `cfg.sclk_half` | 2 | TB clocks (10 ns) per SCLK half period: SCLK = 25 MHz in simulation. Must be >= 2, because the RTL slave oversamples and answers one clock after an SCLK edge. Real RFFE rates (R2: ~10 MHz typical) are not otherwise modelled. |
 | `cfg.idle_halfs` | 4 | idle half periods between sequences (0 = back to back) |
 | `cfg.half_speed_read` | 0 | read data frames at half rate, sampled on the next rising edge |
+| `cfg.drv_lat` | 1 | TB clocks a driver may take to turn its enable on after a rising edge / off after a BPC's falling edge (monitor) |
+| `cfg.rate_tol_pct` | 10 | tolerance of a read data bit period against P or 2*P (monitor) |
+| `cfg.chk_park`, `cfg.chk_rate` | 1 | BPC / read data clock violations are UVM_ERRORs; cleared they are only counted (negative tests) |
 
 No analog timing (setup/hold in ns, slew limits, VIO levels) is modelled; the
 monitor's "SDATA changed at the falling edge" check is the cycle-level

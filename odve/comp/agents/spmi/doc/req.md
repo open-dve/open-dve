@@ -7,20 +7,20 @@ sources were silent. "Verified by" names what runs in `submit`
 (`vrf/work/rlist/submit.list`): tests, the monitor's protocol checks
 (`src/agent/mon/odve_spmi_mon.sv`), the scoreboard (`vrf/tb/env/scb.sv`) and
 coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
-**every** submit test on every sequence; "all" means all 16 runs.
+**every** submit test on every sequence; "all" means all 18 runs.
 
 ## Bus, frames, timing
 
 | ID | Requirement | Spec | Verified by |
 | --- | --- | --- | --- |
-| REQ-SPMI-001 | SCLK is driven by the master only; SDATA has one driver at a time; every driver has its own output enable. | 2, S2, S4 | monitor: contention, "not driven by the master alone", master driving during read data / ACK - all |
+| REQ-SPMI-001 | SCLK is driven by the master only; SDATA has one driver at a time; every driver has its own output enable. | 2, S2, S4 | monitor: contention; per-bit owner check `chk_owner` (a master frame bit not driven by the master alone for the whole SCLK-high phase; the master or another driver than the slave's first bit during read data / ACK) - all |
 | REQ-SPMI-002 | A sequence starts with an SSC: SDATA rises, then falls, while SCLK is low. | 3, S4, S7 | every sequence of all tests |
 | REQ-SPMI-003 | Command frame = 4-bit SID, 8-bit command, parity (13 bits, MSB first); address/data frames = 8 bits + parity. | 3, S4, S5 | monitor decode + scoreboard - all; `cp_kind` |
 | REQ-SPMI-004 | Every frame carries odd parity. | 3, S2 | monitor parity check silent on clean tests; `par_err_test` x3; `cp_perr` |
 | REQ-SPMI-005 | Data is stable at the SCLK falling edge it is sampled at. | 2 (assumption) | monitor "SDATA changed at the SCLK falling edge" - all |
-| REQ-SPMI-006 | A bus park cycle (0 while SCLK high, released at the falling edge) follows the master's last frame and the slave's last bit. | 3 (assumption) | monitor BPC checks - all |
-| REQ-SPMI-007 | A read turns the bus around: master BPC, the slave's data frames (master not driving), slave BPC. | 3 (assumption) | monitor - every read; `reg_test`, `ext_test`, `extl_test` |
-| REQ-SPMI-008 | Every non-read command ends with master BPC, one ACK/NACK bit driven by the addressed slave (1 = ACK), slave BPC. | 3, S2, S6 (timing/polarity assumption) | monitor (ACK cycle, driver check, NACK = error unless `chk_parity` is cleared); scoreboard ACK expectation - all; `cp_ack` |
+| REQ-SPMI-006 | A bus park cycle follows the master's last frame and the slave's last bit: the owner actively drives 0 for the whole SCLK-high phase (a 0 held by the bus keeper does not count) and releases SDATA at the falling edge (within `cfg.drv_lat` = 1 TB clock). | 3 ("Bus park and ownership"; assumption) | monitor `get_bpc` + release watch (`rel_check`): MISSING / WRONG_OWNER / EARLY / LATE / not 0 - silent on all; `park_err_test` (spmi_park, spmi_park_mem): the master driver injects each class (`item.inj_park`) on writes, PM commands and reads, the monitor's count per class must equal the injected count (8 missing, 8 early, 12 late, 4 wrong owner) with no false positive on the clean sequences in between |
+| REQ-SPMI-007 | A read turns the bus around: master BPC, the slave's data frames (master not driving), slave BPC by the same slave; a read nobody answers stays undriven, BPC included. | 3 (assumption) | monitor per-bit owner of the slave's bits and the slave BPC (owner = driver of the first data bit, or nobody) - every read; scoreboard `slv_drv` check (active vs passive NRF); `park_err_test` (WRONG_OWNER = the master parking the slave's BPC of an unanswered read); `reg_test`, `ext_test`, `extl_test` |
+| REQ-SPMI-008 | Every non-read command ends with master BPC, one ACK/NACK bit driven by the addressed slave (1 = ACK), slave BPC by the same slave. | 3, S2, S6 (timing/polarity assumption) | monitor (ACK cycle, per-bit driver check, slave BPC owner = ACK driver, NACK = error unless `chk_parity` is cleared); scoreboard ACK expectation and `slv_drv` check (a present slave drives ACK/NACK for every good command frame, nobody otherwise) - all; `park_err_test` (master BPC injections before the ACK); `cp_ack` |
 
 ## Command sequences
 
@@ -65,7 +65,7 @@ coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
 | REQ-SPMI-031 | A parity error in an address frame: write dropped and NACKed; read ignored (NRF). | 5 (assumption) | `par_err_test` x3 |
 | REQ-SPMI-032 | A parity error in a write data frame: it and the following frames dropped, earlier ones written, NACK. | 5 (assumption) | `par_err_test` x3 |
 | REQ-SPMI-033 | The monitor detects every parity error in master frames (count equals the number injected). | 3 | `par_err_test`: `scb.exp_par_err` vs observed |
-| REQ-SPMI-034 | The monitor reports contention, a data change at the sampling edge, a non-zero bus park, a wrong driver, an SSC inside a sequence and unsupported command codes. | 5 | **partially verified**: active and silent in every test; no submit test injects these violations |
+| REQ-SPMI-034 | The monitor reports contention, a data change at the sampling edge, a bus park violation (missing, wrong owner, early or late release, non-zero), a wrong driver, an SSC inside a sequence and unsupported command codes. | 5 | **partially verified**: active and silent in every test; the bus park classes are injected by `park_err_test` (counts = injections); contention, setup, a wrong frame driver, an SSC inside a sequence and unsupported codes are not injected |
 
 ## Not modelled
 
@@ -85,28 +85,31 @@ coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
 
 ## Traceability: requirement -> submit runs
 
-| Requirement | spmi_reg | spmi_ext | spmi_extl | spmi_bound(_mem) | spmi_pm(_mem/_seq) | spmi_par(_mem/_seq) | spmi_nrf(_seq) | spmi_rand(_mem/_seq) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 001-008 | x | x | x | x | x | x | x | x |
-| 010-012 | x | | | x | x | x | | x |
-| 013, 014 | | x | | x | x | x | x | x |
-| 015, 016 | | | x | x | x | x | x | x |
-| 017 | | | | x | | | | |
-| 018 | | | | | | | | x |
-| 021 | x | x | x | x | x | x | x | x |
-| 022 | | x | x | x | | x | x | x |
-| 023 | | | | | x | | x | |
-| 024 | x | x | x | x | x | x | | x |
-| 025 | | | | | | | x | |
-| 026 | | | | x | x | | | x |
-| 030-033 | | | | | | x | | |
-| 034 | partial (silent checks in all) | | | | | | | |
-| 040 | | | | x (_mem) | x (_mem) | x (_mem) | | x (_mem) |
-| 041 | | | | | x (_seq) | x (_seq) | x (_seq) | x (_seq) |
-| 050-054 | | | | | x | x | | x |
-| 060, 061 | not verified (not modelled) | | | | | | | |
+| Requirement | spmi_reg | spmi_ext | spmi_extl | spmi_bound(_mem) | spmi_pm(_mem/_seq) | spmi_par(_mem/_seq) | spmi_nrf(_seq) | spmi_rand(_mem/_seq) | spmi_park(_mem) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 001-008 | x | x | x | x | x | x | x | x | x (006-008 injected) |
+| 010-012 | x | | | x | x | x | | x | x |
+| 013, 014 | | x | | x | x | x | x | x | x |
+| 015, 016 | | | x | x | x | x | x | x | x |
+| 017 | | | | x | | | | | |
+| 018 | | | | | | | | x | |
+| 021 | x | x | x | x | x | x | x | x | x |
+| 022 | | x | x | x | | x | x | x | x |
+| 023 | | | | | x | | x | | |
+| 024 | x | x | x | x | x | x | | x | x |
+| 025 | | | | | | | x | | |
+| 026 | | | | x | x | | | x | |
+| 030-033 | | | | | | x | | | |
+| 034 | partial | | | | | | | | x (park classes) |
+| 040 | | | | x (_mem) | x (_mem) | x (_mem) | | x (_mem) | x (_mem) |
+| 041 | | | | | x (_seq) | x (_seq) | x (_seq) | x (_seq) | |
+| 050-054 | | | | | x | x | | x | |
+| 060, 061 | not verified (not modelled) | | | | | | | | |
 
 Summary: 39 requirements. 36 verified (34 by submit runs, REQ-SPMI-042 by
 `rand_check.py`, REQ-SPMI-070 by the `-cov` regression), REQ-SPMI-034
-partially (checks active but no deliberate violation), REQ-SPMI-060 and -061
-not verified (not modelled).
+partially (bus park violations injected; contention, setup, frame driver,
+SSC-inside and unsupported codes not), REQ-SPMI-060 and -061 not verified
+(not modelled). The bus park timing is not from the SPMI specification
+(members-only): the checks hold the agent to ODVE's documented model in
+`doc/spec.md`.

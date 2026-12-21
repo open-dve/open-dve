@@ -15,6 +15,14 @@
 //         ACK/NACK cycle (the slave drives 1 = ACK; nobody driving leaves
 //         the parked 0 = NACK) and the slave's bus park cycle.
 // Read data, the NRF mask and the ACK bit are written back into the item.
+//
+// Injection knobs of the item (negative tests):
+//   inj_par_frame  invert one frame's parity bit
+//   inj_park       MISSING: the master's bus park cycle is not driven (only
+//                  the bus keeper holds SDATA); EARLY: driven for the first
+//                  TB clock of SCLK high only; LATE: released one SCLK half
+//                  period after the falling edge; WRONG_OWNER: the master
+//                  drives the slave's (last) bus park cycle itself
 class odve_spmi_mst_drv_base extends uvm_driver #(odve_spmi_item);
     `uvm_component_utils(odve_spmi_mst_drv_base)
 
@@ -58,15 +66,22 @@ class odve_spmi_mst_drv_base extends uvm_driver #(odve_spmi_item);
         hwait(2);
     endtask
 
-    // the master's bus park cycle
-    task bpc();
+    // the master's bus park cycle (inj: the injected violation, doc above)
+    task bpc(odve_spmi_park_e inj = ODVE_SPMI_PARK_OK);
         vif.sclk       <= 1'b1;
-        vif.m_sdata_oe <= 1'b1;
+        vif.m_sdata_oe <= (inj != ODVE_SPMI_PARK_MISSING);
         vif.m_sdata_o  <= 1'b0;
+        if (inj == ODVE_SPMI_PARK_EARLY) begin
+            @(posedge vif.clk);
+            vif.m_sdata_oe <= 1'b0;
+            repeat (cfg.sclk_half - 1) @(posedge vif.clk);
+        end else begin
+            hwait(1);
+        end
+        vif.sclk <= 1'b0;
+        if (inj != ODVE_SPMI_PARK_LATE) vif.m_sdata_oe <= 1'b0;
         hwait(1);
-        vif.sclk       <= 1'b0;
-        vif.m_sdata_oe <= 1'b0;
-        hwait(1);
+        if (inj == ODVE_SPMI_PARK_LATE) vif.m_sdata_oe <= 1'b0;
     endtask
 
     // one SCLK period with the slave driving; returns the bit sampled at the falling edge
@@ -101,12 +116,12 @@ class odve_spmi_mst_drv_base extends uvm_driver #(odve_spmi_item);
                     tx_frame(it.data[i], it.inj_par_frame == int'(f));
                     f++;
                 end
-            bpc();
+            bpc((it.inj_park == ODVE_SPMI_PARK_WRONG_OWNER) ? ODVE_SPMI_PARK_OK : it.inj_park);
             rx_bit(b);                // ACK/NACK, driven by the slave
             it.ack = b;
         end else begin
             bit [8:0] v;
-            bpc();
+            bpc((it.inj_park == ODVE_SPMI_PARK_WRONG_OWNER) ? ODVE_SPMI_PARK_OK : it.inj_park);
             it.data     = new[it.nbytes];
             it.nrf_mask = '0;
             for (int i = 0; i < int'(it.nbytes); i++) begin
@@ -115,7 +130,8 @@ class odve_spmi_mst_drv_base extends uvm_driver #(odve_spmi_item);
                 if (v == 9'h0) it.nrf_mask[i] = 1'b1;
             end
         end
-        rx_bit(b);                    // the slave's bus park cycle
+        if (it.inj_park == ODVE_SPMI_PARK_WRONG_OWNER) bpc();   // the master parks the slave's cycle itself
+        else                                           rx_bit(b);   // the slave's bus park cycle
         hwait(cfg.idle_halfs);
     endtask
 

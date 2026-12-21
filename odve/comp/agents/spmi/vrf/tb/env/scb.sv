@@ -9,6 +9,12 @@
 // Sleep / Shutdown / Wakeup set the state. Every read data frame is compared
 // with the model: register data, the power state at NREG, a No Response
 // Frame beyond it, from an absent SID or after a bad command/address frame.
+// The slave's bits (read data, ACK/NACK) must be driven by a slave exactly
+// when a slave is addressed and took the request (item.slv_drv != 0): a
+// present slave answers every command with a good command frame (NACK on a
+// bad address/data frame of a write is driven), a read only with good
+// command and address frames; otherwise the bits are passive (the parked 0
+// held by the bus keeper).
 `uvm_analysis_imp_decl(_spmi)
 
 class scb extends uvm_component;
@@ -47,7 +53,11 @@ class scb extends uvm_component;
         bit [3:0] s       = tr.sid;
         bit       dropped = tr.cmd_par_err || tr.addr_par_err;
         bit       here    = present(s);
+        bit       exp_drv = here && !tr.cmd_par_err && !(tr.is_read() && tr.addr_par_err);
         if (dropped || tr.data_par_err_idx >= 0) n_par_err++;
+        if ((tr.slv_drv != 0) != exp_drv)
+            `uvm_error(get_name(), $sformatf("%s: the slave's bits driven by %b, expected %s", tr.convert2string(), tr.slv_drv,
+                                             exp_drv ? "the addressed slave" : "nobody (passive)"))
         if (!tr.is_read()) begin
             bit exp_ack = here && !dropped && tr.data_par_err_idx < 0;
             if (tr.is_pm()) n_pm++; else n_wr++;

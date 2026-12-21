@@ -20,6 +20,8 @@ package test_pkg;
     `include "par_err_test.sv"
     `include "nrf_test.sv"
     `include "half_speed_test.sv"
+    `include "hs_rate_test.sv"
+    `include "park_err_test.sv"
     `include "rand_test.sv"
 endpackage
 
