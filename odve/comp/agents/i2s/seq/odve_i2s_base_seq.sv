@@ -17,6 +17,10 @@ class odve_i2s_base_seq extends uvm_sequence #(odve_i2s_item);
         w_val = '{60, 10, 10, 10, 10};
     endfunction
 
+    // hook: reshape frame k after it was randomised (pattern sequences)
+    virtual function void shape(odve_i2s_item item, int unsigned k);
+    endfunction
+
     virtual task body();
         odve_i2s_item item;
         odve_i2s_cfg  cfg = p_sequencer.cfg;
@@ -32,6 +36,7 @@ class odve_i2s_base_seq extends uvm_sequence #(odve_i2s_item);
             item.gap_max  = gap_max;
             item.rng      = rng.spawn(item.get_name());
             `odve_rand(item)
+            shape(item, k);
             start_item(item);
             finish_item(item);
         end

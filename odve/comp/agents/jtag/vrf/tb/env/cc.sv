@@ -3,8 +3,9 @@
 //   +jtag_slave=chain  the RTL daisy chain of two TAPs
 //   +jtag_slave=mem    the slave agent, registers inside its driver (autonomous)
 //   +jtag_slave=seq    the slave agent, data registers in a responding sequence
-//   +jtag_err=oe|ircap fault injection into the slave agent (mem/seq only):
-//                      TDO enabled outside Shift / Capture-IR loading 0000
+//   +jtag_err=oe|ircap|edge fault injection into the slave agent (mem/seq only):
+//                      TDO enabled outside Shift / Capture-IR loading 0000 /
+//                      TDO and its enable changing at the rising TCK
 // top.sv reads +jtag_slave too, to route TDO onto the bus.
 class cc extends uvm_component;
     `uvm_component_utils(cc)
@@ -18,8 +19,8 @@ class cc extends uvm_component;
         if (!(slave inside {"dut", "chain", "mem", "seq"}))
             `uvm_fatal(get_name(), $sformatf("+jtag_slave=%s: expected dut, chain, mem or seq", slave))
         if (!$value$plusargs("jtag_err=%s", err)) err = "none";
-        if (!(err inside {"none", "oe", "ircap"}))
-            `uvm_fatal(get_name(), $sformatf("+jtag_err=%s: expected none, oe or ircap", err))
+        if (!(err inside {"none", "oe", "ircap", "edge"}))
+            `uvm_fatal(get_name(), $sformatf("+jtag_err=%s: expected none, oe, ircap or edge", err))
         if (err != "none" && !slave_is_agent())
             `uvm_fatal(get_name(), "+jtag_err needs +jtag_slave=mem or seq")
     endfunction

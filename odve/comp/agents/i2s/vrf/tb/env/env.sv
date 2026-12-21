@@ -66,6 +66,11 @@ class env extends uvm_env;
         scb_o = scb::type_id::create("scb_o", this);
         scb_o.check   = tc.scb_check;
         scb_o.has_dut = tc.has_dut();
+        if (tc.has_dut()) scb_o.dcfg = dcfg;
+        scb_o.t_sck     = 2 * tc.sck_half_ns;
+        scb_o.n_per     = tc.nslots * tc.slen;
+        scb_o.rx_master = tc.has_dut() && tc.a_clk == "rx";
+        scb_o.tx_master = tc.has_dut() && tc.b_clk == "tx";
 
         // DUT configuration pins (static for the run)
         dcfg.fmt       = 2'(int'(tc.fmt));

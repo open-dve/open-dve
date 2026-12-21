@@ -12,8 +12,14 @@ Verification mechanisms:
   `odve_jtag_tap_model` per TAP) that recomputes every bit shifted out of
   every IR/DR scan the monitor reports and applies every update; any
   difference is a `SCB_TDO` UVM_ERROR. Fails a run with no scan at all.
+- **TAP** - also in `scb.sv`: a second TAP controller built from its own
+  16 x 2 table `ieee_next` (transcribed from the IEEE 1149.1 state diagram,
+  not from the agent's `odve_jtag_next`), advanced by TMS at every rising
+  TCK; at every falling TCK the RTL TAP (`dbg_state`), the monitor, the
+  master driver and the slave agent must be in the state it says, else
+  `SCB_TAP`. Every (state, TMS) arc taken is recorded (`arcs_seen()`).
 - **MON** - protocol checks in `odve_jtag_mon` (UVM_ERROR ids `JTAG_X`,
-  `JTAG_OE`, `JTAG_IRCAP`, `JTAG_LEN`), active in every run.
+  `JTAG_OE`, `JTAG_IRCAP`, `JTAG_LEN`, `JTAG_EDGE`), active in every run.
 - **TEST** - explicit `expect_ok(...)` checks in the test (`TEST` errors).
 - **COV** - coverpoints of `odve_jtag_cg` / `odve_jtag_fsm_cg` (FCOV=1).
 
@@ -21,12 +27,17 @@ Verification mechanisms:
 
 **REQ-JTAG-001** The TAP controller has the 16 states and moves between
 them on the TMS level at each rising TCK, per the transition table.
-Spec: spec.md "TAP controller" (R2, R3, R4). Verified: `goto_test`
-(`jtag_goto`, `jtag_goto_mem`) walks to all 16 states and 40 random ones;
-after each move the master's copy, the monitor's, the RTL DUT's
-(`dbg_state`) or the slave agent's state must equal the target (TEST);
-every scan in every run only checks clean if the DUT/model and the monitor
-agree on the states (SCB). COV `odve_jtag_fsm_cg.cp_state`, `cp_arc`.
+Spec: spec.md "TAP controller" (R2, R3, R4). Verified: `tap_arc_test`
+(`jtag_arc`, `_mem`, `_seq`, `_chain`) drives one deterministic raw-TMS walk,
+planned from the scoreboard's IEEE table, that takes all 32 (state, TMS)
+arcs; TAP compares RTL, monitor, master driver and slave agent with the
+IEEE table at every TCK (a wrong arc in the RTL or in `odve_jtag_next` is
+an `SCB_TAP` error - checked by flipping Pause-IR/TMS=0 in
+`odve_jtag_next`: `SCB_TAP` at TCK 27) and the test fails unless all 32
+arcs were taken on the bus. The same per-TCK check runs in every other run.
+`goto_test` (`jtag_goto`, `jtag_goto_mem`) walks to all 16 states and 40
+random ones (TEST). COV `odve_jtag_fsm_cg.cp_state` (16 bins), `cp_arc`
+(32 bins, one per arc, written from the IEEE diagram).
 
 **REQ-JTAG-002** Five or more TCKs with TMS=1 bring the TAP to
 Test-Logic-Reset from any state. Spec: "TAP controller" (R2, R3). Verified:
@@ -101,7 +112,7 @@ after bit 1, 5, 16, len-1, len (Exit2 -> Update) and an IR scan before and
 at its end (TEST, SCB); `rand_test`. The master pauses a scan at most
 once; scans with several pauses are not generated (the monitor would count
 them). COV `cp_pause`, `x_kind_pause`,
-`cp_arc.resume_dr/resume_ir/ex2_upd_dr/ex2_upd_ir`.
+`cp_arc.ex2dr_0_shdr/ex2ir_0_shir/ex2dr_1_upddr/ex2ir_1_updir`.
 
 **REQ-JTAG-014** The host can run any number of TCKs in Run-Test/Idle
 between operations; the monitor counts them. Spec: "TAP controller".
@@ -109,11 +120,19 @@ Verified: idle cycles in `idcode_test`, `user_test`, `bsr_test`,
 `rand_test` (IDLE operations); COV `cp_idle`.
 
 **REQ-JTAG-015** TMS and TDI change at the falling TCK and are sampled at
-the rising TCK; TDO changes at the falling TCK and is sampled by host and
-monitor at the rising TCK. Spec: "Signals", "Scans and timing" (R2, R3,
-R4). Verified: by construction of master driver, slave driver and RTL
-(`always_ff @(negedge tck)` for TDO), checked end to end by SCB in every
-run (a TDO sampled at the wrong edge shifts every scan by a bit).
+the rising TCK; TDO and its enable change at the falling TCK and TDO is
+sampled by host and monitor at the rising TCK. Spec: "Signals", "Scans and
+timing" (R2, R3, R4). Verified: TDO/enable edges by MON `JTAG_EDGE` in
+every run (each change of either line must fall on a falling TCK edge, or
+on a TRST_n assertion); `err_test` with `+jtag_err=edge` (`jtag_err_edge`)
+makes the slave agent change them just after the rising edge and requires
+`JTAG_EDGE` - the scoreboard stays clean in that run, which shows that
+correct scan data alone does not prove the edge: a TDO that changes at
+another moment before the sampling edge yields the same bits. The
+sampling side (TMS/TDI/TDO at the rising TCK) is by construction of master
+driver, slave driver, RTL and monitor; a target that sampled at the wrong
+edge would be caught by SCB only when its data differ. TMS/TDI change
+timing of the host is not checked by the monitor (by construction).
 
 **REQ-JTAG-016** TDO is enabled exactly in Shift-IR and Shift-DR (3-state
 otherwise, read as 1 on the bus). Spec: "Signals" (R4). Verified: MON
@@ -128,8 +147,8 @@ kept per TAP) (TEST, SCB); `idcode_test`, `bypass_test`, `rand_test` on
 `+jtag_slave=chain`.
 
 **REQ-JTAG-018** The master agent (JTAG host) offers reset (TMS or TRST_n),
-goto-state, IR scan, DR scan (with optional pause) and idle-cycle
-operations, returning the bits shifted out. Spec: "TAP controller",
+goto-state, IR scan, DR scan (with optional pause), idle-cycle and raw-TMS
+(`JTAG_TMS`, one TMS/TDI bit per TCK) operations, returning the bits shifted out. Spec: "TAP controller",
 "Scans and timing". Verified: used by every test; results checked by TEST
 and SCB.
 
@@ -158,7 +177,7 @@ odve/comp/agents/jtag` exits 0 (static check, not a simulation).
 
 | Requirement | Tests (submit entries) | Mechanism |
 |-------------|------------------------|-----------|
-| REQ-JTAG-001 | jtag_goto, jtag_goto_mem; all | TEST, SCB, COV |
+| REQ-JTAG-001 | jtag_arc, _mem, _seq, _chain (all 32 arcs); jtag_goto, jtag_goto_mem; all (per-TCK) | TAP, TEST, SCB, COV |
 | REQ-JTAG-002 | jtag_reset, jtag_reset_seq, jtag_idcode* | TEST, SCB, COV |
 | REQ-JTAG-003 | jtag_reset, jtag_reset_seq, jtag_idcode* , jtag_rand* | TEST, SCB, COV |
 | REQ-JTAG-004 | jtag_idcode, _mem, _seq, _chain; jtag_reset* | TEST, SCB |
@@ -172,10 +191,10 @@ odve/comp/agents/jtag` exits 0 (static check, not a simulation).
 | REQ-JTAG-012 | jtag_len, jtag_len_seq, jtag_rand* | SCB, COV |
 | REQ-JTAG-013 | jtag_pause, jtag_pause_mem, jtag_rand* | TEST, SCB, COV |
 | REQ-JTAG-014 | jtag_idcode*, jtag_user*, jtag_bsr*, jtag_rand* | SCB, COV |
-| REQ-JTAG-015 | all | SCB |
+| REQ-JTAG-015 | all (MON); jtag_err_edge | MON (`JTAG_EDGE`) |
 | REQ-JTAG-016 | all (MON); jtag_err_oe | MON |
 | REQ-JTAG-017 | jtag_chain, jtag_idcode_chain, jtag_bypass_chain, jtag_rand_chain | TEST, SCB |
-| REQ-JTAG-018 | all | TEST, SCB |
+| REQ-JTAG-018 | all; raw TMS operation: jtag_arc* | TEST, SCB, TAP |
 | REQ-JTAG-019 | all *_mem, *_seq | TEST, SCB, MON |
 | REQ-JTAG-020 | all | SCB |
 | REQ-JTAG-021 | all (positive only; failing path not verified) | MON |

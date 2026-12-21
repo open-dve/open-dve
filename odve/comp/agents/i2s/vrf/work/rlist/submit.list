@@ -42,3 +42,13 @@ i2s_ws_shift      : TESTNAME=i2s_ws_err_test RUN_OPTS+='+i2s_inj=shift'
 i2s_ws_glitch_tdm : TESTNAME=i2s_ws_err_test RUN_OPTS+='+i2s_inj=glitch +i2s_fmt=tdm +i2s_slots=4'
 i2s_ws_shift_lj   : TESTNAME=i2s_ws_err_test RUN_OPTS+='+i2s_inj=shift +i2s_fmt=lj +i2s_wlen=24'
 i2s_timing_err    : TESTNAME=i2s_timing_err_test
+# zero samples are audio: frame-indexed checks with all-zero data frames (+ DUT counters)
+i2s_zero          : TESTNAME=i2s_zero_test
+i2s_zero_tgt      : TESTNAME=i2s_zero_test RUN_OPTS+='+i2s_a_clk=rx +i2s_b_clk=rx'
+i2s_zero_loop     : TESTNAME=i2s_zero_test RUN_OPTS+='+i2s_slave=agent +i2s_a_clk=rx'
+i2s_alt           : TESTNAME=i2s_alt_test
+i2s_alt_tdm       : TESTNAME=i2s_alt_test RUN_OPTS+='+i2s_fmt=tdm +i2s_slots=4 +i2s_wlen=24'
+i2s_silence       : TESTNAME=i2s_silence_test
+i2s_silence_dclk  : TESTNAME=i2s_silence_test RUN_OPTS+='+i2s_a_clk=rx +i2s_b_clk=tx'
+i2s_impulse       : TESTNAME=i2s_impulse_test
+i2s_impulse_rj    : TESTNAME=i2s_impulse_test RUN_OPTS+='+i2s_fmt=rj +i2s_wlen=24 +i2s_b_clk=rx'

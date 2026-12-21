@@ -23,6 +23,7 @@ package test_pkg;
     `include "rand_test.sv"
     `include "chain_test.sv"
     `include "err_test.sv"
+    `include "tap_arc_test.sv"
 endpackage
 
 `endif

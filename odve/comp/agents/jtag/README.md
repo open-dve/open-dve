@@ -51,9 +51,9 @@ vrf/work/{run,mini,check,common,rlist}
 | `has_mon` | 1 | build the monitor (one per bus) |
 | `tck_half` | 1 | master: TB clock cycles per TCK phase |
 | `ir_len` | 4 | IR length of the chain (coverage of the instruction) |
-| `check_ir_capture`, `check_tdo_oe` | 1 | monitor checks |
+| `check_ir_capture`, `check_tdo_oe`, `check_tdo_edge` | 1 | monitor checks (`JTAG_IRCAP`, `JTAG_OE`, `JTAG_EDGE`: TDO/enable change only at falling TCK) |
 | `idcode`, `pins` | `32'h1234_5679`, `8'hA5` | slave: IDCODE value, pins seen by the boundary register |
-| `err_ir_capture`, `err_tdo_oe` | 0 | slave fault injection (Capture-IR 0000 / TDO always enabled) |
+| `err_ir_capture`, `err_tdo_oe`, `err_tdo_edge` | 0 | slave fault injection (Capture-IR 0000 / TDO always enabled / TDO driven at the rising TCK) |
 
 Opcodes: EXTEST 0000, SAMPLE/PRELOAD 0001, IDCODE 0010, USERDATA 1000,
 BYPASS 1111; any other code acts as BYPASS.
@@ -68,11 +68,13 @@ one of them, or the slave agent, onto TDO. Plusargs (read by `top.sv` and
 | Plusarg | Values | |
 |---------|--------|---|
 | `+jtag_slave=` | `dut` (default), `chain`, `mem`, `seq` | who plays the target |
-| `+jtag_err=` | `none` (default), `oe`, `ircap` | fault injection into the slave agent (`mem`/`seq` only), for `err_test` |
+| `+jtag_err=` | `none` (default), `oe`, `ircap`, `edge` | fault injection into the slave agent (`mem`/`seq` only), for `err_test` |
 
 The env always has the master agent (with the monitor) and the scoreboard,
 plus the slave agent (no monitor) for `mem`/`seq`. The scoreboard keeps one
-`odve_jtag_tap_model` per TAP and checks every bit out of every scan.
+`odve_jtag_tap_model` per TAP and checks every bit out of every scan, and
+runs its own TAP controller from an IEEE 1149.1 transition table, compared
+at every TCK with the RTL, the monitor and both drivers (`SCB_TAP`).
 
 ## Running
 
@@ -100,7 +102,8 @@ make aclean all run TESTNAME=rand_test VERILATOR=1                         # Ver
 | `goto_test` | jtag_goto, _mem | 001, 020 |
 | `chain_test` | jtag_chain | 011, 017 |
 | `rand_test` | jtag_rand, _mem, _seq, _chain | 007, 012, 013, 014, 017 |
-| `err_test` | jtag_err_oe (mem), jtag_err_ircap (seq) | 011, 016 |
+| `err_test` | jtag_err_oe (mem), jtag_err_ircap (seq), jtag_err_edge (mem) | 011, 015, 016 |
+| `tap_arc_test` | jtag_arc, _mem, _seq, _chain | 001 (all 32 arcs), 018 |
 
 All runs: 015, 018, 019 (mem/seq), 020, 021 (positive), 016/011 monitor checks.
 `mini` = `jtag_rand`.

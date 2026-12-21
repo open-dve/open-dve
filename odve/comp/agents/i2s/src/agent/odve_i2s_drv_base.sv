@@ -10,8 +10,11 @@
 //   cfg.src == ODVE_I2S_SRC_GEN  autonomous: the driver makes cfg.gen_frames
 //                                frames itself (odve_rand stream), then idles
 //
-// Every frame actually put on the bus (idle ones excepted) is published on
-// sent_port, so a scoreboard can check the receiving side against it.
+// Every frame window the driver fills is published on sent_port at the
+// falling SCK edge that starts its first data bit - data frames and idle
+// frames alike (idle = 1, all-zero) - so a scoreboard can check the
+// receiving side frame by frame, zero frames included, and tell a frame the
+// driver meant as silence from one it never sent.
 class odve_i2s_drv_base extends uvm_driver #(odve_i2s_item);
     `uvm_component_utils(odve_i2s_drv_base)
 
@@ -91,8 +94,11 @@ class odve_i2s_drv_base extends uvm_driver #(odve_i2s_item);
     endfunction
 
     function void idle_frame();
+        odve_i2s_item it = new_item($sformatf("idle%0d", n_idle));
+        it.idle = 1;
         foreach (cur[i]) cur[i] = '0;
         n_idle++;
+        sent_port.write(it);
     endfunction
 
     // falling edge: SCK period `pos` of the frame begins - put its SD bit out

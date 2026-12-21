@@ -47,7 +47,7 @@ package odve_jtag_item_pkg;
         return s == SH_DR || s == SH_IR;
     endfunction
 
-    typedef enum int { JTAG_RESET, JTAG_IR, JTAG_DR, JTAG_IDLE, JTAG_GOTO } odve_jtag_kind_e;
+    typedef enum int { JTAG_RESET, JTAG_IR, JTAG_DR, JTAG_IDLE, JTAG_GOTO, JTAG_TMS } odve_jtag_kind_e;
 
     `include "odve_jtag_item.sv"
 endpackage

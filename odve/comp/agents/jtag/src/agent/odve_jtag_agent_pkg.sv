@@ -21,10 +21,18 @@ package odve_jtag_agent_pkg;
     // Functional coverage (doc/fcov-plan.md 4.1), sampled by the monitor.
     // odve_jtag_cg: one sample per completed operation (reset or scan);
     //   kind 0 reset / 1 IR scan / 2 DR scan, len = scan length, instr = the
-    //   instruction in effect (last IR value shifted, first TAP seen from
-    //   TDO), npause = pauses in the scan, idle = Run-Test/Idle cycles before
-    //   it, trst = reset through TRST_n.
-    // odve_jtag_fsm_cg: one sample per rising TCK, the state entered.
+    //   instruction in effect in the TAP nearest TDI (tap[0] of a chain: the
+    //   last 4 bits shifted into the IR, topped up with Capture-IR bits for a
+    //   scan shorter than 4 - the monitor does not know the other TAPs' IR
+    //   lengths, so it does not attribute instructions to them),
+    //   npause = pauses in the scan, idle = Run-Test/Idle cycles before it,
+    //   trst = reset through TRST_n.
+    // odve_jtag_fsm_cg: one sample per rising TCK (and per TRST_n), state =
+    //   the state entered, arc = the transition taken, encoded
+    //   from*1000 + TMS*100 + to (-1 for a TRST_n reset). cp_arc lists all 32
+    //   (state, TMS) arcs of the TAP controller, transcribed from the IEEE
+    //   1149.1 state diagram (Figure 6-1) - not from odve_jtag_next(): an arc
+    //   the agent computed wrongly lands outside every bin and shows as a hole.
 `ifdef ODVE_COV_NATIVE
     covergroup odve_jtag_cg with function sample(int kind, int len, int instr, int npause, int idle, int trst);
         cp_kind:  coverpoint kind  { bins reset = {0}; bins ir = {1}; bins dr = {2}; }
@@ -38,13 +46,27 @@ package odve_jtag_agent_pkg;
         x_kind_pause: cross cp_kind, cp_pause { ignore_bins rst = binsof(cp_kind.reset); }
     endgroup
 
-    covergroup odve_jtag_fsm_cg with function sample(int state);
+    covergroup odve_jtag_fsm_cg with function sample(int state, int arc);
         cp_state: coverpoint state { bins st[] = {[0:15]}; }
-        cp_arc:   coverpoint state { bins tlr_rti = (0 => 1); bins sel_dr_ir = (2 => 9); bins sel_ir_tlr = (9 => 0);
-                                     bins cap_ex1_dr = (3 => 5); bins cap_ex1_ir = (10 => 12);
-                                     bins pause_dr = (5 => 6); bins resume_dr = (7 => 4); bins ex2_upd_dr = (7 => 8);
-                                     bins pause_ir = (12 => 13); bins resume_ir = (14 => 11); bins ex2_upd_ir = (14 => 15);
-                                     bins upd_dr_sel = (8 => 2); bins upd_ir_sel = (15 => 2); bins upd_dr_rti = (8 => 1); }
+        //                                 TMS = 0                     TMS = 1
+        cp_arc:   coverpoint arc {
+            bins tlr_0_rti      = {1};     bins tlr_1_tlr      = {100};     // Test-Logic-Reset
+            bins rti_0_rti      = {1001};  bins rti_1_seldr    = {1102};    // Run-Test/Idle
+            bins seldr_0_capdr  = {2003};  bins seldr_1_selir  = {2109};    // Select-DR-Scan
+            bins capdr_0_shdr   = {3004};  bins capdr_1_ex1dr  = {3105};    // Capture-DR
+            bins shdr_0_shdr    = {4004};  bins shdr_1_ex1dr   = {4105};    // Shift-DR
+            bins ex1dr_0_padr   = {5006};  bins ex1dr_1_upddr  = {5108};    // Exit1-DR
+            bins padr_0_padr    = {6006};  bins padr_1_ex2dr   = {6107};    // Pause-DR
+            bins ex2dr_0_shdr   = {7004};  bins ex2dr_1_upddr  = {7108};    // Exit2-DR
+            bins upddr_0_rti    = {8001};  bins upddr_1_seldr  = {8102};    // Update-DR
+            bins selir_0_capir  = {9010};  bins selir_1_tlr    = {9100};    // Select-IR-Scan
+            bins capir_0_shir   = {10011}; bins capir_1_ex1ir  = {10112};   // Capture-IR
+            bins shir_0_shir    = {11011}; bins shir_1_ex1ir   = {11112};   // Shift-IR
+            bins ex1ir_0_pair   = {12013}; bins ex1ir_1_updir  = {12115};   // Exit1-IR
+            bins pair_0_pair    = {13013}; bins pair_1_ex2ir   = {13114};   // Pause-IR
+            bins ex2ir_0_shir   = {14011}; bins ex2ir_1_updir  = {14115};   // Exit2-IR
+            bins updir_0_rti    = {15001}; bins updir_1_seldr  = {15102};   // Update-IR
+        }
     endgroup
 `endif
 
