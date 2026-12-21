@@ -83,7 +83,7 @@ make run TESTNAME=rand_test RUN_OPTS+=+mdio_slave=multi
 |---|---|---|
 | `c22_test` | reset/ID values, write every register, read all back | 004, 005, 012-015 |
 | `c45_test` | MMDs 1/3: RO device registers, address+write/read, unimplemented address, absent MMD | 008, 009, 011, 016 |
-| `c45_rinc_test` | block read with post-read-increment, address after the block, 16-bit wrap | 008-010 |
+| `c45_rinc_test` | block read with post-read-increment, address after the block, saturation at FFFF (no wrap) | 008-010 |
 | `addr_miss_test` | non-matching PHY/port addresses and absent MMDs: no answer, FFFF, nothing written | 011, 018 |
 | `b2b_test` | frames with no idle cycle, directed and random | 003, 017 |
 | `short_pre_test` | preambles of 1/2/17/31 ones ignored and flagged, 32 and 41 accepted | 002, 003 |

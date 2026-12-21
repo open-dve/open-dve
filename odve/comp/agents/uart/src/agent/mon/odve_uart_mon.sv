@@ -8,6 +8,10 @@
 //   - a stop bit shorter than cfg.stop (the 2nd stop bit, or the second half
 //     of 1.5, sampled as space) on either line;
 //   - a false start bit (space shorter than half a bit) on rxd.
+// Framing error vs break (odve_uart_phy::recv): a space held continuously
+// for longer than a full word (start + data + parity + stop) is a break,
+// published once after the line returns to mark; a first stop bit at space
+// with a shorter spacing interval is a framing error.
 // False start bits on txd are counted (n_glitch) and dropped like a 16550 does.
 class odve_uart_mon extends uvm_monitor;
     `uvm_component_utils(odve_uart_mon)
@@ -75,9 +79,13 @@ class odve_uart_mon extends uvm_monitor;
             end
             tr.gap_bits = have_prev ? ((t_start > prev_end) ? int'((t_start - prev_end) / (bc * clk_per)) : 0) : 99;
             if (tr.brk) begin
+                // classified the moment the space exceeded a word: report
+                // the whole break once the line is back at mark
                 odve_uart_phy::wait_mark(vif, dir, clks);
                 tr.brk_bits = int'(($time - t_start) / (bc * clk_per));
                 prev_end    = $time;
+            end else if (tr.fe) begin
+                prev_end = tr.t_end;      // recv returned when the line went back to mark
             end else begin
                 if (!tr.fe && tr.stop != ODVE_UART_STOP1) begin
                     // first stop bit sampled at its middle: the second half

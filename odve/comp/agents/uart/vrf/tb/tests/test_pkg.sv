@@ -19,6 +19,7 @@ package test_pkg;
     `include "err_test.sv"
     `include "overrun_test.sv"
     `include "flow_test.sv"
+    `include "break_test.sv"
 endpackage
 
 `endif

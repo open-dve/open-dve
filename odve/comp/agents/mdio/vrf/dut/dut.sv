@@ -193,7 +193,10 @@ module dut #(
                                 mmd_rw[mi][widx[$clog2(NRW45)-1:0]] <= {sh[14:0], bin};
                             end
                         end
-                        if (hit && c45 && op == 2'b10) mmd_addr[mi] <= a45 + 16'd1;
+                        // IEEE 802.3 45.3: post-read-increment-address
+                        // increments the address register, except at 65535
+                        // where it stays (saturates, no wrap to 0).
+                        if (hit && c45 && op == 2'b10 && a45 != 16'hFFFF) mmd_addr[mi] <= a45 + 16'd1;
                     end else begin
                         cnt <= cnt - 5'd1;
                     end

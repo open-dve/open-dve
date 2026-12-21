@@ -38,7 +38,8 @@ doc/spec.md, doc/req.md
 
 - `cfg.role = ODVE_UART_MASTER`: sequencer + `odve_uart_mst_drv_base`.
   Item kinds: `DATA` (one character; `bad_parity`, `bad_stop` inject errors),
-  `BREAK` (`brk_bits` bit times of space), `GLITCH` (`glitch_clks` of space:
+  `BREAK` (`brk_bits` bit times of space, or a shaped space/mark/space...
+  sequence in clocks, `brk_seg`), `GLITCH` (`glitch_clks` of space:
   a false start bit); `idle_bits` of mark before each. The master's receiver
   is its monitor; `drv.set_rx_ready(0|1)` drives `rts_n`.
 - `cfg.role = ODVE_UART_SLAVE`: `odve_uart_slv_drv`, a peer device that
@@ -75,7 +76,10 @@ master, slave agent and RTL (call it only while the link is idle).
 
 The monitor (`odve_uart_mon`) rebuilds each character from the pins and
 publishes it with `dir` (TX = `txd`, RX = `rxd`), format, `pe`/`fe`/`brk`,
-`gap_bits`, `t_end`. It reports `uvm_error` on a parity/framing error or
+`gap_bits`, `t_start`, `t_end`. A first stop bit at space is a framing
+error unless the line stays at space for longer than a full word (start +
+data + parity + stop bits, measured continuously - any mark restarts it),
+which is a break (PC16550D LSR bit 4); the RTL classifies the same way. It reports `uvm_error` on a parity/framing error or
 break on `rxd` (and on `txd` unless `allow_tx_err`), a stop bit shorter than
 configured (second stop bit / second half of 1.5), and a false start bit on
 `rxd`. False start bits on `txd` are counted (`n_glitch[0]`).
@@ -95,9 +99,13 @@ bits x stop (16550-legal combinations) and direction x error.
   `cts_n`, `tb/env/cc.sv` builds the slave agent).
 - Scoreboard (`tb/env/scb.sv`): every good `txd` character must come back on
   `rxd` complemented, in order; errored ones must not; nothing unexpected on
-  `rxd`. With the RTL it also pairs each DUT status pulse with the `txd`
-  character it belongs to (by time) and compares the flags; an overrun is an
-  error unless the test expects it.
+  `rxd`. A receive-FIFO occupancy model (characters stored at their stop
+  bit, freed when the echo starts on `rxd`) predicts which good characters
+  are lost to an overrun, from the monitor's items alone (the device's
+  `st_oe` decides only inside a one-tick race window). With the RTL it also
+  pairs each DUT status pulse with the `txd` character it belongs to (by
+  time) and compares the flags, and each predicted overrun must be reported
+  once; an overrun is an error unless the test expects it.
 
 ### Tests (`vrf/tb/tests/`) and lists
 
@@ -108,6 +116,7 @@ bits x stop (16550-legal combinations) and direction x error.
 | `b2b_test` | back-to-back characters in 8E2, 5N1, 7O1 | 005, 009, 018 |
 | `baud_test` | master transmits at 31 and 33 clk/bit against 32 (±3.1 %) | 005, 008, 009, 018 |
 | `err_test` | bad parity, bad stop bit, break, glitch (3 of each + 40 % random), three formats | 007, 010-013 |
+| `break_test` | break vs framing error at the boundary, 8N1 and 8N2: space of a word -1 tick / exactly a word / +1 tick / 3 words, a 1-tick mark inside a long space (short and long remainder), 0x00 with a bad stop bit; exact classification and one report each, recovery | 011, 012 |
 | `overrun_test` | RTL only: 11 characters into the 8-entry FIFO while held off -> 3 overruns | 014 |
 | `flow_test` | RTS/CTS: master not ready, peer must hold, master must stall; then free-running | 015, 016 |
 

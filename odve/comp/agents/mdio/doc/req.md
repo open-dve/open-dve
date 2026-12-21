@@ -22,7 +22,7 @@ directed expectation in the test (`expect_rd`), **cov** = coverpoint of
 | REQ-MDIO-007 | A Clause 22 frame with an undefined opcode (00, 11) is flagged and ignored. | R2 (only 01/10 defined) | `proto_err_test`: mon `MDIO_OP` counted, dir (register unchanged); cov `cp_kind.c22_badop` |
 | REQ-MDIO-008 | Clause 45 frame: ST=00, OP=00 address / 01 write / 11 read / 10 post-read-increment-address, PRTAD, DEVAD, TA, 16 bits. | R2, R5 | `c45_test`, `c45_rinc_test`: scb + dir; cov `cp_kind.c45_*` |
 | REQ-MDIO-009 | Clause 45 write and read access the register selected by the last address frame of that port/MMD; each MMD has its own address register. | R2 | `c45_test` (both MMDs, interleaved), `rand_test`: scb; cov `cp_seq.addr_then_wr/addr_then_rd` |
-| REQ-MDIO-010 | Post-read-increment-address returns the addressed register, then increments the address register (16-bit wrap FFFF -> 0000). | R2 | `c45_rinc_test` (16-register block read, read after the block, wrap): scb + dir; cov `cp_seq.addr_then_rinc/rinc_rinc` |
+| REQ-MDIO-010 | Post-read-increment-address returns the addressed register, then increments the address register by one; an address register holding 65535 (FFFF) is not incremented (stays FFFF, no wrap). | R6 (IEEE 802.3-2005 45.3), R2 | `c45_rinc_test` on dut, mem and seq (16-register block read, read after the block; top of space FFFE->FFFF->FFFF->FFFF + plain read + read-increment, with register 0 set to 00A5 so a wrap would read it): dir checks with constants written in the test (they reject a wrapping address register: the 3rd read-increment returns 00A5), scb (shared model, so on its own not independent); cov `cp_seq.addr_then_rinc/rinc_rinc` |
 | REQ-MDIO-011 | A frame to a PHY/port address no PHY has, or to an MMD that is not present, gets no answer: the line stays pulled up (read data FFFF) and writes change nothing. | R3 (pull-up), R4 | `addr_miss_test` (DUT, multi), `rand_test` (15 % misses): scb (expects no answer and FFFF) + dir; cov `cp_resp.no_resp`, `x_rkind_resp` |
 | REQ-MDIO-012 | The PHY drives read data after the MDC rising edge; MDIO is stable at least `t_su` (10 ns) before every rising edge, and STA-driven bits are held `t_hold` (10 ns) after it. | R3 | mon `MDIO_SETUP`, `MDIO_HOLD` on every bit of every test. No negative test: verified passively (a violation would fail the run) |
 | REQ-MDIO-013 | At most one driver enables MDIO at a time; the PHY releases MDIO after the last data bit, and drives nothing outside the TA[0]+data of a read it answers. | R4 | mon `MDIO_CONT`, `MDIO_IDLE`, `MDIO_DIR`, `MDIO_RESP` on every frame of every test (a DUT that never releases was confirmed to fail `c22_test` with `MDIO_IDLE`) |
@@ -34,7 +34,7 @@ directed expectation in the test (`expect_rd`), **cov** = coverpoint of
 | REQ-MDIO-019 | Agent master role (STA): generates every frame kind, preamble length, idle gap and error injection (TA, OP), and returns read data + answer flag. | - | every test (master on all runs); dir checks use the returned values |
 | REQ-MDIO-020 | Agent slave role, autonomous mode (`ODVE_MDIO_SLV_MEM`): PHY/MMD register model in the driver, several addresses. | - | `mdio_c22_mem`, `mdio_short_pre_mem`, `mdio_rand_mem`, `mdio_rand_multi`, `mdio_miss_multi`: scb against the same model as the DUT runs |
 | REQ-MDIO-021 | Agent slave role, reactive mode (`ODVE_MDIO_SLV_SEQ`): frames published to the slave sequencer, answered by a sequence. | - | `mdio_c45_rinc_seq`, `mdio_proto_err_seq`, `mdio_rand_seq`: scb |
-| REQ-MDIO-022 | The monitor reconstructs every frame (kind, addresses, data, preamble length, TA, answered) and publishes it. | - | scb consumes only monitor items; every check above depends on it |
+| REQ-MDIO-022 | The monitor reconstructs every frame (kind, addresses, data, preamble length, TA, answered) and publishes it; for a read, TA is the observed line value (10 answered, 11 unanswered). | - | scb consumes only monitor items; scb checks every read's observed TA against the predicted answer (`read TA=.. observed`, rejects a monitor that reports a fixed TA for an unanswered read: `addr_miss_test`, `rand_test`, `short_pre_test`); every other check above depends on it |
 | REQ-MDIO-023 | Preamble suppression (frames with less than 32 preamble ones accepted, status bit 6 = 1). | R3 mentions it | **not verified** (not modelled: the DUT requires 32; spec.md section 7) |
 | REQ-MDIO-024 | MDC period >= 400 ns, high/low times. | R3 | **not verified** (MDC is scaled to 80 ns for short simulations; no MDC timing check) |
 | REQ-MDIO-025 | Clause 22 access to Clause 45 registers through registers 13/14. | R2 | **not verified** (not modelled: 13/14 are plain storage) |
@@ -55,6 +55,7 @@ violation injected), 3 not verified.
 | mdio_proto_err | proto_err_test | dut | 006, 007 |
 | mdio_rand | rand_test | dut | 003, 004, 008, 009, 011, 015 |
 | mdio_c22_mem | c22_test | mem (1, 2) | 014, 018, 020 |
+| mdio_c45_rinc_mem | c45_rinc_test | mem (1, 2) | 010, 020 |
 | mdio_c45_rinc_seq | c45_rinc_test | seq (1, 2) | 010, 021 |
 | mdio_short_pre_mem | short_pre_test | mem | 002, 020 |
 | mdio_proto_err_seq | proto_err_test | seq | 006, 007, 021 |
