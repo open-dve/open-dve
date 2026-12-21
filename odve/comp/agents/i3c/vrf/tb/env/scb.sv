@@ -6,6 +6,15 @@
 // GET CCC payloads, the effect of parity errors (rest of the transfer
 // ignored, GETSTATUS[5]), and that IBIs / Hot-Joins come only from targets
 // allowed to send them, with the expected Mandatory Data Byte.
+//
+// ACK participation: the monitor reports, per item, which target drivers
+// pulled the address ACK low (item.ack_by, from the interface's per-driver
+// enables - the resolved SDA would hide a target that stayed silent while
+// another ACKed). A broadcast 7E/W must be ACKed by every online target, a
+// directed header by exactly the target the model puts at that address.
+// Addressing: after every ENTDAA and every ACKed SETDASA the online targets'
+// dynamic addresses must be pairwise different and not reserved
+// (i3c_addr_reserved), and by_da() flags an address two targets hold.
 class i3c_tgt_model extends uvm_object;
     `uvm_object_utils(i3c_tgt_model)
 
@@ -61,8 +70,38 @@ class scb extends uvm_component;
     endfunction
 
     function i3c_tgt_model by_da(bit [6:0] a);
-        foreach (models[i]) if (models[i].online && models[i].has_da && models[i].da == a) return models[i];
-        return null;
+        i3c_tgt_model hit = null;
+        foreach (models[i]) if (models[i].online && models[i].has_da && models[i].da == a) begin
+            if (hit != null) `uvm_error(get_name(), $sformatf("dynamic address 0x%02h is held by both %s and %s", a, hit.tag, models[i].tag))
+            else hit = models[i];
+        end
+        return hit;
+    endfunction
+
+    // the item.ack_by bit of a target model's SDA driver
+    function bit [1:0] drv_bit(i3c_tgt_model m);
+        if (m == null)  return 2'b00;
+        if (m == m_tgt) return 2'b01;
+        if (m == m_dut) return 2'b10;
+        return 2'b00;
+    endfunction
+    function bit [1:0] online_mask();
+        bit [1:0] r = 0;
+        foreach (models[i]) if (models[i].online) r |= drv_bit(models[i]);
+        return r;
+    endfunction
+    function void chk_ack_by(odve_i3c_item tr, bit [1:0] exp, string s);
+        chk(tr.ack_by == exp, $sformatf("%s: ACK driven by targets %02b (bit 0 agent, bit 1 RTL), expected %02b", s, tr.ack_by, exp));
+    endfunction
+
+    // every online target's dynamic address is unique and not reserved
+    function void chk_unique(string after);
+        foreach (models[i]) if (models[i].online && models[i].has_da) begin
+            chk(!i3c_addr_reserved(models[i].da), $sformatf("after %s: %s has the reserved address 0x%02h", after, models[i].tag, models[i].da));
+            for (int j = i + 1; j < models.size(); j++)
+                if (models[j].online && models[j].has_da && models[j].da == models[i].da)
+                    `uvm_error(get_name(), $sformatf("after %s: %s and %s both have dynamic address 0x%02h", after, models[i].tag, models[j].tag, models[i].da))
+        end
     endfunction
 
     function int unsigned n_online();
@@ -103,6 +142,7 @@ class scb extends uvm_component;
                 m = by_da(tr.addr);
                 chk(tr.ack == (m != null), $sformatf("%s: ACK=%0b, expected %0b (%s)", s, tr.ack, m != null,
                                                     m != null ? m.tag : "no target at this address"));
+                chk_ack_by(tr, drv_bit(m), s);
                 if (tr.ack && m != null) begin
                     if (tr.kind == I3C_PRIV_WR) begin
                         n_wr++;
@@ -125,6 +165,7 @@ class scb extends uvm_component;
             I3C_CCC_BC: begin
                 n_ccc++;
                 chk(tr.ack == (n_online() > 0), $sformatf("%s: 7E/W ACK=%0b with %0d target(s) on the bus", s, tr.ack, n_online()));
+                chk_ack_by(tr, online_mask(), s);
                 foreach (models[i]) if (models[i].online) apply_wr(models[i], tr);
                 if (tr.ccc == I3C_CCC_RSTDAA) foreach (models[i]) if (models[i].online) models[i].has_da = 0;
             end
@@ -136,13 +177,16 @@ class scb extends uvm_component;
                     foreach (models[i]) if (models[i].online && !models[i].has_da && models[i].sa == tr.addr && tr.addr != 0) m = models[i];
                 end else m = by_da(tr.addr);
                 chk(tr.ack == (m != null && known), $sformatf("%s: ACK=%0b, expected %0b", s, tr.ack, m != null && known));
+                chk_ack_by(tr, known ? drv_bit(m) : 2'b00, s);
                 if (tr.ack && m != null) apply_wr(m, tr);
+                if (tr.ack && tr.ccc == I3C_CCC_SETDASA) chk_unique("SETDASA");
             end
             I3C_CCC_DR: begin
                 bit [7:0] exp[$];
                 n_ccc++;
                 m = by_da(tr.addr);
                 chk(tr.ack == (m != null && i3c_get_len(tr.ccc) > 0), $sformatf("%s: ACK=%0b, expected %0b", s, tr.ack, m != null));
+                chk_ack_by(tr, i3c_get_len(tr.ccc) > 0 ? drv_bit(m) : 2'b00, s);
                 if (tr.ack && m != null) begin
                     case (tr.ccc)
                         I3C_CCC_GETPID:    for (int i = 5; i >= 0; i--) exp.push_back(m.pid[8 * i +: 8]);
@@ -164,6 +208,7 @@ class scb extends uvm_component;
             I3C_ENTDAA: begin
                 n_ccc++;
                 chk(tr.ack == (n_online() > 0), $sformatf("%s: 7E/W ACK=%0b with %0d target(s)", s, tr.ack, n_online()));
+                chk_ack_by(tr, online_mask(), s);
                 foreach (tr.daa_id[r]) begin
                     i3c_tgt_model w = null;
                     n_daa_rounds++;
@@ -183,6 +228,7 @@ class scb extends uvm_component;
                 end
                 foreach (models[i]) if (models[i].online)
                     chk(models[i].has_da, $sformatf("after ENTDAA %s has no dynamic address", models[i].tag));
+                chk_unique("ENTDAA");
             end
             I3C_IBI: begin
                 n_ibi++;

@@ -5,6 +5,7 @@ class odve_i3c_seg;
     bit bits[$];         // SDA at each rising edge
     bit cbits[$];        // what the controller drove (1 = released / high)
     bit hi[$];           // somebody drove SDA high (push-pull) at that edge
+    bit [1:0] tlow[$];   // which target drivers pulled SDA low at that edge: [0] t_sda_*, [1] d_sda_*
 
     function bit [7:0] byte_at(int unsigned k);
         bit [7:0] v;
@@ -29,7 +30,12 @@ endclass
 // Protocol checks (UVM_ERROR):
 //   - SDA contention: a push-pull high against a low from another driver
 //   - a push-pull high in an open-drain phase (header + ACK after START, the
-//     ENTDAA ID/address/ACK bits)
+//     ACK of every header after a repeated START - private after 7E/W,
+//     direct CCC, ENTDAA - and the ENTDAA ID/address/ACK bits)
+//
+// Each target-ACKed item carries ack_by: which target drivers (the
+// interface's per-driver enables, not the resolved SDA) pulled the ACK bit
+// low, so a checker can tell "every target ACKed" from "one did".
 //   - SCL low or high for less than 2 clks inside a transfer
 //   - write T-bit (odd parity) wrong (unless cfg.perr_is_error == 0: then
 //     only counted, item.n_perr / item.perr_idx)
@@ -125,6 +131,8 @@ class odve_i3c_mon extends uvm_monitor;
         it.kind  = h[0] ? I3C_PRIV_RD : I3C_PRIV_WR;
         it.ack   = (s.bits.size() > 8) && !s.bits[8];
         it.bc_7e = bc_7e;
+        if (s.bits.size() > 8) it.ack_by = s.tlow[8];
+        if (bc_7e) check_od(s, 8, 8, "ACK of the private header after Sr 7E/W");
         if (it.ack) begin
             if (it.rnw) rd_stream(s, 9, it);
             else        wr_stream(s, 9, it);
@@ -143,6 +151,7 @@ class odve_i3c_mon extends uvm_monitor;
             return i + 1;
         end
         if (!s.is_sr) check_od(s, 0, 8, "address header / ACK after START");
+        else          check_od(s, 8, 8, "ACK of the header after Sr");
         h   = s.byte_at(0);
         ack = !s.bits[8];
         if (h != {I3C_BCAST, 1'b0}) begin
@@ -163,6 +172,7 @@ class odve_i3c_mon extends uvm_monitor;
                 perr_report($sformatf("CCC 0x%02h: T-bit %0b, odd parity needs %0b", c, s.bits[17], i3c_par8(c)));
             it.ccc = c;
             it.addr = I3C_BCAST;
+            it.ack_by = s.tlow[8];
             if (c == I3C_CCC_ENTDAA) begin
                 it.kind = I3C_ENTDAA;
                 it.ack  = ack;
@@ -219,6 +229,8 @@ class odve_i3c_mon extends uvm_monitor;
                 d.rnw  = rh[0];
                 d.kind = rh[0] ? I3C_CCC_DR : I3C_CCC_DW;
                 d.ack  = !r.bits[8];
+                d.ack_by = r.tlow[8];
+                check_od(r, 8, 8, $sformatf("ACK of the direct CCC 0x%02h header after Sr", c));
                 if (d.ack) begin
                     if (d.rnw) rd_stream(r, 9, d);
                     else       wr_stream(r, 9, d);
@@ -284,6 +296,8 @@ class odve_i3c_mon extends uvm_monitor;
                 cur.bits.push_back(sda);
                 cur.cbits.push_back(!(vif.m_sda_oe && !vif.m_sda_o));
                 cur.hi.push_back(vif.drive_hi);
+                cur.tlow.push_back({vif.d_sda_oe === 1'b1 && vif.d_sda_o === 1'b0,
+                                    vif.t_sda_oe === 1'b1 && vif.t_sda_o === 1'b0});
             end
             // SCL timing inside a transfer
             if (in_frame) begin

@@ -22,6 +22,10 @@ class odve_i3c_item extends uvm_sequence_item;
     bit          t_end;            // read: the target ended it (T=0); else the controller aborted
     int unsigned n_perr;           // monitor: write bytes whose T-bit was wrong
     bit          bc_7e;            // monitor: a private transfer that followed a 7E/W header
+    bit [1:0]    ack_by;           // monitor: which target drivers pulled SDA low in the address
+                                   //   ACK bit (bit 0: the interface's t_sda_* = target agent,
+                                   //   bit 1: d_sda_* = RTL target); controller-, not target-ACKed
+                                   //   kinds (IBI, Hot-Join) leave it 0
     bit [63:0]   daa_id[$];        // ENTDAA, per round: {PID, BCR, DCR} the winner sent
     bit [6:0]    daa_da[$];        //   the address offered
     bit          daa_par_ok[$];    //   its parity was right

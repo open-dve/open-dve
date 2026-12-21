@@ -16,6 +16,14 @@
 // payload read when the target's BCR says so); after a NACK the driver goes
 // on with a repeated START, after an ACK with STOP + START. With no item to
 // run, the driver watches the idle bus for a target's START request.
+//
+// Address allocation: the driver keeps the dynamic addresses it has handed
+// out (ENTDAA rounds ACKed, SETDASA ACKed) in da_used until an RSTDAA. An
+// ENTDAA offers, round by round, the next address of it.da_pool that is not
+// in use, not reserved (i3c_addr_reserved) and not yet offered in this
+// ENTDAA - so a later ENTDAA (after a Hot-Join, or with a target that was
+// offline) never repeats an address a target on the bus still holds, while
+// the targets that have one keep it (they do not take part in ENTDAA).
 class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
     `uvm_component_utils(odve_i3c_mst_drv_base)
 
@@ -24,6 +32,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
 
     bit          s_scl, s_sda;          // bus as sampled before the current posedge
     bit [7:0]    da_bcr [bit [6:0]];    // BCR of each dynamic address (ENTDAA, GETBCR)
+    bit          da_used [bit [6:0]];   // dynamic addresses assigned since the last RSTDAA
     int unsigned n_ibi_ack, n_ibi_nack, n_hj_ack, n_hj_nack;
     uvm_analysis_port #(odve_i3c_item) evt_port;   // IBIs / Hot-Joins the driver served
 
@@ -213,6 +222,18 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
     endtask
 
     // ------------------------------------------------------------ items
+    // the first address of pool that is neither in use, reserved, nor
+    // already offered in the running ENTDAA; 0 when there is none
+    function bit next_free_da(bit [6:0] pool[$], ref bit offered [bit [6:0]], output bit [6:0] da);
+        foreach (pool[i])
+            if (!da_used.exists(pool[i]) && !offered.exists(pool[i]) && !i3c_addr_reserved(pool[i])) begin
+                da = pool[i];
+                return 1;
+            end
+        da = 0;
+        return 0;
+    endfunction
+
     task execute(odve_i3c_item it);
         bit [7:0] got;
         bit       after_sr = 0;
@@ -260,7 +281,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                 if (ack) begin
                     write_byte(it.ccc);
                     foreach (it.data[i]) write_byte(it.data[i], i == it.perr_idx);
-                    if (it.ccc == I3C_CCC_RSTDAA) da_bcr.delete();
+                    if (it.ccc == I3C_CCC_RSTDAA) begin da_bcr.delete(); da_used.delete(); end
                 end
             end
             I3C_CCC_DW, I3C_CCC_DR: begin
@@ -271,7 +292,14 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                     get_ack(ack);
                     it.ack = ack;
                     if (ack) begin
-                        if (it.kind == I3C_CCC_DW) foreach (it.data[i]) write_byte(it.data[i], i == it.perr_idx);
+                        if (it.kind == I3C_CCC_DW) begin
+                            foreach (it.data[i]) write_byte(it.data[i], i == it.perr_idx);
+                            if (it.ccc == I3C_CCC_SETDASA && it.data.size() > 0 && it.perr_idx != 0) begin
+                                if (da_used.exists(it.data[0][7:1]))
+                                    `uvm_warning(get_name(), $sformatf("SETDASA: 0x%02h is already in use", it.data[0][7:1]))
+                                da_used[it.data[0][7:1]] = 1;
+                            end
+                        end
                         else begin
                             read_bytes(it.len, it.data, t_end, aborted);
                             it.t_end = t_end;
@@ -284,6 +312,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                 it.ack = ack;
                 it.daa_id.delete(); it.daa_da.delete(); it.daa_par_ok.delete(); it.daa_ack.delete();
                 if (ack) begin
+                    bit offered [bit [6:0]];
                     write_byte(I3C_CCC_ENTDAA);
                     for (int r = 0; r < 17; r++) begin
                         bit [63:0] id;
@@ -294,10 +323,12 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                         get_ack(ack);
                         if (!ack) break;
                         for (int i = 63; i >= 0; i--) begin bit_cycle(0, 1'b0, b); id[i] = b; end
-                        if (r >= it.da_pool.size()) begin
-                            `uvm_error(get_name(), $sformatf("ENTDAA round %0d: a target answered but da_pool has %0d address(es)", r, it.da_pool.size()))
+                        if (!next_free_da(it.da_pool, offered, da)) begin
+                            `uvm_error(get_name(), $sformatf("ENTDAA round %0d: a target answered but no address of da_pool (%0d) is free",
+                                                             r, it.da_pool.size()))
                             da = 7'h7F;
-                        end else da = it.da_pool[r];
+                        end
+                        offered[da] = 1;
                         par = ~^da;
                         if (r == it.perr_idx) par = ~par;
                         for (int i = 6; i >= 0; i--) bit_cycle(2, da[i], b);
@@ -307,7 +338,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                         it.daa_da.push_back(da);
                         it.daa_par_ok.push_back(r != it.perr_idx);
                         it.daa_ack.push_back(ack);
-                        if (ack) da_bcr[da] = id[15:8];
+                        if (ack) begin da_bcr[da] = id[15:8]; da_used[da] = 1; end
                         if (r == 16) `uvm_error(get_name(), "ENTDAA: more than 16 rounds")
                     end
                 end

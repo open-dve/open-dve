@@ -19,7 +19,7 @@ requirements and their traceability: `doc/req.md`.
 
 | `role` | agent contents | notes |
 | --- | --- | --- |
-| `ODVE_I3C_MASTER` (controller) | sequencer + `odve_i3c_mst_drv_base`, monitor | generates SCL; private write/read (with or without the 7E header), broadcast/direct CCCs, ENTDAA with an address pool, serves IBIs/Hot-Joins (ACK/NACK per `ibi_ack`/`hj_ack`, reads the MDB when the target's BCR[2] is known set), read abort, parity-error injection (`item.perr_idx`) |
+| `ODVE_I3C_MASTER` (controller) | sequencer + `odve_i3c_mst_drv_base`, monitor | generates SCL; private write/read (with or without the 7E header), broadcast/direct CCCs, ENTDAA with an address pool (addresses in use or reserved skipped), serves IBIs/Hot-Joins (ACK/NACK per `ibi_ack`/`hj_ack`, reads the MDB when the target's BCR[2] is known set), read abort, parity-error injection (`item.perr_idx`) |
 | `ODVE_I3C_SLAVE` (target), `slv_mode = ODVE_I3C_SLV_MEM` | `odve_i3c_slv_drv` | autonomous: identity (`pid`, `bcr`, `dcr`, `static_addr`), registers (`nregs`), DA, ENEC/DISEC, MWL, status in the driver; `request_ibi(mdb)`, `request_hj()`, `offline` |
 | `ODVE_I3C_SLAVE`, `slv_mode = ODVE_I3C_SLV_SEQ` | + `odve_i3c_slv_sqr` | reactive: private-transfer bytes go to the responding sequence (`odve_i3c_slv_mem_seq` or your own); CCCs/DAA stay in the driver |
 
@@ -43,9 +43,13 @@ RSTDAA, ENEC/DISEC, SETMWL/GETMWL, GETPID/GETBCR/GETDCR/GETSTATUS, write
 parity check (status bit 5), IBI with MDB (`ibi_req` pulse / `ibi_mdb`).
 
 Scoreboard (`tb/env/scb.sv`): one model per target, fed by the controller
-agent's monitor; checks ACKs, ENTDAA order/IDs/parity handling, read data
-and T-bits, GET payloads, parity-error effects, IBI/Hot-Join legality and
-MDBs.
+agent's monitor; checks ACKs (including which targets drove each ACK:
+every online target on 7E/W, exactly the addressed one otherwise, from the
+interface's per-driver enables), ENTDAA order/IDs/parity handling, that
+dynamic addresses stay unique after every ENTDAA/SETDASA, read data and
+T-bits, GET payloads, parity-error effects, IBI/Hot-Join legality and MDBs.
+The controller keeps the addresses it assigned until RSTDAA, so a later
+ENTDAA (after a Hot-Join) skips them.
 
 | Test | `submit` entries | Requirements (doc/req.md) |
 | --- | --- | --- |

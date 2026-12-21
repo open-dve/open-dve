@@ -139,6 +139,16 @@ P
 The lowest {PID, BCR, DCR} wins each round. BCR bits used: [2] IBI with
 payload (MDB), [1] IBI capable; [7:6] = 00 (target).
 
+Address allocation (controller, model choice): a target keeps its dynamic
+address until RSTDAA, so an ENTDAA run later (after a Hot-Join, or with a
+target that was offline) must not offer an address that a target on the bus
+already holds. The controller agent remembers every address it assigned
+(ENTDAA ACKed, SETDASA ACKed) until RSTDAA and offers the next free one of
+the test's pool. It also never offers 7'h00..7'h07, 7'h7E or an address one
+bit away from 7'h7E (7'h3E, 5E, 6E, 76, 7A, 7C, 7F) *(public
+implementations: the Linux kernel I3C core reserves the same slots; not
+checked against the I3C Basic PDF)*.
+
 ### 4.4 In-Band Interrupt and Hot-Join
 
 ```
