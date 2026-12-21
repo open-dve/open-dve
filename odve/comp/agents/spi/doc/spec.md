@@ -112,6 +112,9 @@ data to the receive register only after the last bit, 4.4.2/4.4.3).
 | `tL`, `tT`, `tI` shorter than the minimum | monitor | `SPI_LEAD`, `SPI_TRAIL`, `SPI_IDLE` |
 | two MISO drivers enabled | monitor | `SPI_MISO_CONT` |
 | no MISO driver at a sampling edge | monitor | `SPI_MISO_Z` |
+| a MISO driver of a deselected chip select enabled at a sampling edge | monitor | `SPI_MISO_OWN` |
+| a slave's MISO enable on more than `miso_release` cycles after its `cs_n` rose | monitor | `SPI_MISO_REL` |
+| MOSI/MISO changes on a sampling edge or between it and the next shift edge | monitor | `SPI_EDGE` (cycle level, not analog setup/hold) |
 | `cs_n` rises mid-word (abort) | monitor reports `partial_bits`; slaves drop the word | scoreboard |
 
 ## Timing parameters the agent models

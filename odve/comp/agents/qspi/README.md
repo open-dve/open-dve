@@ -34,8 +34,8 @@ traceability: [`doc/req.md`](doc/req.md).
 | `bus.qpi_dummy` | 2 | QPI dummy clocks of 0Bh/EBh |
 | `half_period`, `lead`, `trail`, `idle` | 4 | master timing, system clock cycles |
 | `min_lead`, `min_trail`, `min_idle` | 0 (= `half_period`) | monitor limits |
-| `chk_undriven` | 1 | report undriven lanes (`QSPI_IO_Z`); clear it around reads the flash is expected to ignore |
-| `mem_bytes`, `tpp`, `tse`, `tw` | 8192, 1500, 5000, 200 | slave: array size and busy times (cycles) |
+| `chk_undriven` | 1 | report undriven lanes (`QSPI_IO_Z`): a master lane, or a data lane of a read the flash drove only in part; a read the flash leaves wholly undriven is not reported here (the scoreboard judges it from `tr.slv_oe`) |
+| `mem_bytes`, `tpp`, `tse`, `tw` | 8192, 1500, 5000, 200 | slave: array size and busy times (cycles); the TB scoreboard predicts BUSY from the same values (`+qspi_busy_early=`/`+qspi_busy_late=` widen its window, default 8 cycles) |
 | `mfr_id`, `type_spi`, `type_qpi`, `cap_id` | EFh, 40h, 60h, 0Dh | slave: JEDEC ID |
 
 Item knobs for the master: `lead`/`trail`/`idle` overrides, `abort_after_clks`,
@@ -66,9 +66,9 @@ make aclean all run TESTNAME=read_test VERILATOR=1       # Verilator
 | `id_test` - JEDEC ID, SFDP, status 1/2, WEL, QE, QPI enter/exit | dut, mem | 011-016, 030 |
 | `read_test` - every read instruction, page crossing, array wrap, high address bits, SPI and QPI | dut, dut mode 3, mem, seq mode 3 | 001, 003-010, 016, 030, 031 |
 | `prog_test` - PP / QPP / QPI PP, over-programming, page wrap, > 256 bytes, no WEL, sector erase | dut, mem, seq | 011, 016-020, 022, 030, 031 |
-| `busy_test` - status during program/erase/status write, ignored commands, BUSY falling in a status stream | dut, seq | 012, 020-022, 031 |
+| `busy_test` - status during program/erase/status write, ignored commands (flash enables off), BUSY falling in a status stream, operations ending without a status poll | dut, seq | 012, 020-022, 031 |
 | `rand_test` - random operations, SPI without/with QE, QPI | dut, mem mode 3 | 001, 003-009, 017-020, 030 |
-| `err_test` - QE = 0, truncated program/address, extra clocks, timing, CPOL, contention, unknown opcode | dut | 002, 007, 008, 016, 018, 023-029 |
+| `err_test` - QE = 0, FFh actively driven on an ignored read, master lane released, truncated program/address, extra clocks, timing, CPOL, contention, unknown opcode | dut | 002, 007, 008, 016, 018, 021, 023-029 |
 
 ## Known limitations
 

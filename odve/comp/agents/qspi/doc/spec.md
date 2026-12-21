@@ -104,7 +104,9 @@ io3  ----------------------------<A23 ..    A3 >=<M7 M3>-- -- -- --<D7 D3 ...
 | sclk not at its idle level at /CS edges | monitor `QSPI_CPOL` |
 | tSLCH / tCHSH / tSHSL below the minimum (default: half an sclk period) | `QSPI_LEAD` / `QSPI_TRAIL` / `QSPI_IDLE` |
 | two drivers on an io line | `QSPI_IO_CONT` |
-| a lane the phase needs is undriven (e.g. the flash ignored a read) | `QSPI_IO_Z` (`cfg.chk_undriven`) |
+| a lane the master must drive is undriven, or the flash drove a read only in part | `QSPI_IO_Z` (`cfg.chk_undriven`) |
+| the flash enables a lane on an ignored or non-read command, or outside a read's data lanes / never drives a taken read | TB scoreboard `QSPI_SCB_DRV` / `QSPI_SCB_NODRV` (from the flash's own enables, `f_io_oe`) |
+| BUSY clear before tPP/tSE/tW minus the tolerance, or still set after it plus the tolerance | TB scoreboard `QSPI_SCB_BUSY` (BUSY predicted from time) |
 | /CS rises inside instruction/address/dummy or mid data byte | `QSPI_TRUNC`; program not executed |
 | clocks after a command without data (e.g. SE + extra clocks) | `QSPI_EXTRA`; erase not executed |
 | opcode unknown in the current mode | `QSPI_UNK` (warning) |

@@ -1,8 +1,11 @@
 // Errors the monitor must report and commands the flash must refuse; each
 // expected report is demoted and counted by expect_catcher, a missing one
 // is an error:
-//   quad instructions with QE = 0 (6Bh, EBh: ignored, lines undriven -> QSPI_IO_Z;
-//   32h, 38h: ignored), cs_n raised mid data byte / inside the address
+//   quad instructions with QE = 0 (6Bh, EBh, 32h, 38h: ignored; the
+//   scoreboard requires the flash enables off), an ignored 6Bh whose data
+//   lanes are driven to FFh by hand (QSPI_SCB_DRV: same data as released
+//   lines, caught by the enables), the master's io0 released for one address
+//   clock (QSPI_IO_Z), cs_n raised mid data byte / inside the address
 //   (QSPI_TRUNC, the program is not executed), clocks after a sector erase's
 //   address (QSPI_EXTRA, not executed), short tSLCH / tCHSH / tSHSL,
 //   sclk off its idle level at cs_n rise, two drivers on io1, an opcode the
@@ -10,7 +13,7 @@
 class err_test extends base_test;
     `uvm_component_utils(err_test)
     expect_catcher ec;
-    string ids[$] = '{"QSPI_IO_Z", "QSPI_TRUNC", "QSPI_EXTRA", "QSPI_LEAD", "QSPI_TRAIL", "QSPI_IDLE",
+    string ids[$] = '{"QSPI_IO_Z", "QSPI_SCB_DRV", "QSPI_TRUNC", "QSPI_EXTRA", "QSPI_LEAD", "QSPI_TRAIL", "QSPI_IDLE",
                       "QSPI_CPOL", "QSPI_IO_CONT", "QSPI_UNK"};
 
     function new(string name = "err_test", uvm_component parent = null);
@@ -36,6 +39,30 @@ class err_test extends base_test;
         // QE = 0: quad instructions refused
         s.read(QSPI_QOR, 24'h000000, 4, d);
         s.read(QSPI_QIOR, 24'h000000, 4, d);
+        // ignored 6Bh, yet something enables the flash lanes and drives FFh
+        fork
+            s.read(QSPI_QOR, 24'h000000, 4, d);
+            begin
+                wait (vif.cs_n === 1'b0);
+                repeat (8 + 24 + 8) @(posedge vif.sclk);              // instruction, address, dummy
+                @(negedge vif.sclk);
+                vif.s_io    <= 4'hF;
+                vif.s_io_oe <= 4'hF;
+                wait (vif.cs_n === 1'b1);
+                vif.s_io_oe <= 4'h0;
+            end
+        join
+        // the master lets go of io0 for one address clock
+        fork
+            s.read(QSPI_READ, 24'h000000, 4, d);
+            begin
+                wait (vif.cs_n === 1'b0);
+                repeat (8 + 12) @(posedge vif.sclk);
+                @(negedge vif.sclk);
+                @(posedge vif.clk);
+                vif.m_io_oe[0] <= 1'b0;                               // the master restores it at the next falling edge
+            end
+        join
         rnd(8, w); s.page_program(QSPI_QPP, 24'h000040, w);
         s.op(QSPI_QPIEN);                                         // ignored: bus stays SPI
         s.rd_reg(QSPI_RDID, 3, d);
