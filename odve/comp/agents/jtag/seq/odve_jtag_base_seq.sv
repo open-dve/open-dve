@@ -12,6 +12,7 @@ class odve_jtag_base_seq extends uvm_sequence #(odve_jtag_item);
     int unsigned      pause_cycles = 1;
     int unsigned      idle         = 0;
     odve_jtag_state_e target       = RTI;
+    odve_jtag_vec_t   tms          = '0;
     // results
     odve_jtag_vec_t   tdo;
     odve_jtag_state_e end_state;
@@ -30,6 +31,7 @@ class odve_jtag_base_seq extends uvm_sequence #(odve_jtag_item);
         item.pause_cycles = pause_cycles;
         item.idle         = idle;
         item.target       = target;
+        item.tms          = tms;
         start_item(item);
         finish_item(item);
         tdo       = item.tdo;

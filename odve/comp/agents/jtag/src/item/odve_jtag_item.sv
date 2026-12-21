@@ -4,6 +4,8 @@
 //   JTAG_DR     DR scan of len bits, the same way
 //   JTAG_IDLE   len TCKs in Run-Test/Idle
 //   JTAG_GOTO   move the TAP to state `target` along the shortest TMS path
+//   JTAG_TMS    len raw TCKs: TMS = tms[i], TDI = tdi[i] in TCK i (tdo returned
+//               bit per TCK); no path planning, the TAP goes where TMS says
 // Scans may stop in Pause-xR after pause_at bits for pause_cycles TCKs and
 // resume through Exit2-xR (pause_at == len: Exit2 -> Update). Every
 // operation but GOTO ends with idle TCKs in Run-Test/Idle.
@@ -27,6 +29,7 @@ class odve_jtag_item extends uvm_sequence_item;
     int unsigned      pause_cycles = 1;
     int unsigned      idle         = 0;
     odve_jtag_state_e target       = RTI;
+    odve_jtag_vec_t   tms          = '0;    // JTAG_TMS: TMS level of TCK i
     // observed
     bit               via_trst     = 0;
     int unsigned      n_pause      = 0;
@@ -83,6 +86,7 @@ class odve_jtag_item extends uvm_sequence_item;
             JTAG_RESET: return $sformatf("RESET %s", (use_trst || via_trst) ? "TRST_n" : "TMS");
             JTAG_IDLE:  return $sformatf("IDLE %0d", len);
             JTAG_GOTO:  return $sformatf("GOTO %s", target.name());
+            JTAG_TMS:   return $sformatf("TMS %0d TCKs tms=0x%0h", len, tms);
             default:    return $sformatf("%s len=%0d tdi=0x%0h tdo=0x%0h pause=%0d idle=%0d",
                                          kind == JTAG_IR ? "IR" : "DR", len, tdi, tdo, n_pause, idle);
         endcase

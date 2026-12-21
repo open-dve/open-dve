@@ -22,7 +22,13 @@ class bsr_test extends base_test;
         end
         dr(rng.bits(len), len, tdo, 3, 2);
         ir_all(ODVE_JTAG_EXTEST, 2);
-        repeat (4) dr(rng.bits(len), len, tdo, 0, 1, rng.urand(0, 3));
+        repeat (4) begin
+            odve_jtag_vec_t v;
+            int unsigned    n_idle;
+            v      = rng.bits(len);                     // one odve_rand draw per statement
+            n_idle = rng.urand(0, 3);
+            dr(v, len, tdo, 0, 1, n_idle);
+        end
         for (int unsigned k = 0; k < n_taps; k++) begin
             bit [7:0] got = 8'(tdo >> (8 * (n_taps - 1 - k)));
             expect_ok(got == env_o.cc_o.pins(k), $sformatf("EXTEST TAP %0d captured 0x%02h, expected pins 0x%02h", k, got, env_o.cc_o.pins(k)));

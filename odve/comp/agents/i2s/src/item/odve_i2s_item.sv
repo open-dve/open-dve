@@ -15,6 +15,8 @@ class odve_i2s_item extends uvm_sequence_item;
 
     bit [31:0]     data [ODVE_I2S_MAX_SLOTS];   // slot k, right-aligned word_len bits
     int unsigned   gap = 0;        // transmitter: idle (all-zero) frames sent before this one
+    bit            idle = 0;       // published by a transmitter driver: an idle frame it put on the
+                                   // bus (no data pending) - all-zero, like digital silence
 
     // user_randomize() knobs
     odve_rand      rng;

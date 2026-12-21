@@ -11,6 +11,12 @@
 //   JTAG_OE    TDO enabled outside Shift-IR/Shift-DR or disabled inside them (cfg.check_tdo_oe)
 //   JTAG_IRCAP the first two bits out of an IR scan are not 1 then 0 (cfg.check_ir_capture)
 //   JTAG_LEN   a scan longer than ODVE_JTAG_MAX_LEN
+//   JTAG_EDGE  TDO or its enable changed at any time other than a falling TCK
+//              edge (cfg.check_tdo_edge). Every change of either line is
+//              recorded with its time; at the next rising TCK each must be
+//              the time of the falling edge just before it. A TRST_n
+//              assertion (asynchronous TAP reset) is the one other moment
+//              they may change.
 class odve_jtag_mon extends uvm_monitor;
     `uvm_component_utils(odve_jtag_mon)
 
@@ -19,7 +25,10 @@ class odve_jtag_mon extends uvm_monitor;
     odve_jtag_cfg        cfg;
 
     odve_jtag_state_e state = TLR;
-    int unsigned n_seen = 0, n_err = 0, n_err_oe = 0, n_err_ircap = 0;
+    int unsigned n_seen = 0, n_err = 0, n_err_oe = 0, n_err_ircap = 0, n_err_edge = 0;
+    realtime     t_fall = -1.0;     // the last falling TCK edge
+    realtime     tdo_chg [$];       // TDO / TDO-enable changes since the last rising TCK
+    string       tdo_chg_what [$];
     int unsigned last_instr = ODVE_JTAG_IDCODE;
 
     // Functional coverage: covergroups in odve_jtag_agent_pkg; with FCOV=1
@@ -58,15 +67,53 @@ class odve_jtag_mon extends uvm_monitor;
         n_err++;
         if (id == "JTAG_OE")    n_err_oe++;
         if (id == "JTAG_IRCAP") n_err_ircap++;
+        if (id == "JTAG_EDGE")  n_err_edge++;
         `uvm_error(id, $sformatf("%s (TAP state %s)", msg, state.name()))
     endfunction
 
     virtual task run_phase(uvm_phase phase);
+        wait (vif.rst_n === 1'b1);
+        fork
+            watch_tdo();
+            track();
+        join
+    endtask
+
+    // Records the time of every TDO / TDO-enable change (outside TRST_n) and
+    // of every falling TCK; track() checks them at the next rising edge.
+    task watch_tdo();
+        fork
+            forever begin
+                @(negedge vif.tck);
+                t_fall = $realtime;
+            end
+            forever begin
+                @(vif.tdo or vif.tdo_oe);
+                if (vif.trst_n === 1'b1) begin
+                    tdo_chg.push_back($realtime);
+                    tdo_chg_what.push_back($sformatf("TDO=%b TDO-enable=%b", vif.tdo, vif.tdo_oe));
+                end
+            end
+        join
+    endtask
+
+    // At a rising TCK: every TDO/enable change since the previous rising
+    // edge must have happened at the falling edge in between.
+    function void check_tdo_edges();
+        if (cfg.check_tdo_edge)
+            foreach (tdo_chg[i])
+                if (tdo_chg[i] != t_fall)
+                    err("JTAG_EDGE", $sformatf("%s at %0t, not at the falling TCK edge (last falling edge at %0t)",
+                                               tdo_chg_what[i], tdo_chg[i], t_fall));
+        tdo_chg.delete();
+        tdo_chg_what.delete();
+    endfunction
+
+    task track();
         odve_jtag_item    cur;
         odve_jtag_state_e nxt;
         int unsigned      idle_cnt = 0;
         bit               tms, tdi, tdo;
-        wait (vif.rst_n === 1'b1);
         forever begin
             @(posedge vif.tck or negedge vif.trst_n);
             if (vif.trst_n === 1'b0) begin
@@ -77,14 +124,17 @@ class odve_jtag_mon extends uvm_monitor;
                 state = TLR;
                 reset_item(1, idle_cnt);
                 idle_cnt = 0;
-                `odve_cov_sample(odve_jtag_fsm_cg, int'(state))
+                `odve_cov_sample(odve_jtag_fsm_cg, int'(state), -1)
                 wait (vif.trst_n !== 1'b0);
+                tdo_chg.delete();
+                tdo_chg_what.delete();
                 continue;
             end
             if (vif.trst_n !== 1'b1) continue;
             tms = vif.tms;
             tdi = vif.tdi;
             tdo = vif.tdo;
+            check_tdo_edges();
             if ($isunknown(vif.tms)) err("JTAG_X", "TMS unknown at rising TCK");
             if (cfg.check_tdo_oe && vif.tdo_oe !== odve_jtag_is_shift(state))
                 err("JTAG_OE", $sformatf("TDO enable is %b", vif.tdo_oe));
@@ -115,8 +165,10 @@ class odve_jtag_mon extends uvm_monitor;
                 if (cur.kind == JTAG_IR) begin
                     if (cfg.check_ir_capture && cur.len >= 2 && cur.tdo[1:0] !== 2'b01)
                         err("JTAG_IRCAP", $sformatf("IR scan shifted out %b%b first, expected 1 then 0 (Capture-IR 01)", cur.tdo[0], cur.tdo[1]));
-                    // the instruction now in the 4-bit IR of the TAP nearest TDI:
-                    // the last 4 bits shifted in, topped up by its Capture-IR bits
+                    // the instruction now in the 4-bit IR of the TAP nearest TDI
+                    // (tap[0]; the first bits shifted travel furthest, towards
+                    // TDO): the last 4 bits shifted in, topped up by its
+                    // Capture-IR bits for a scan shorter than 4
                     if (cur.len >= 4) last_instr = (cur.tdi >> (cur.len - 4)) & 4'hF;
                     else              last_instr = ((ODVE_JTAG_IR_CAPTURE >> cur.len) | (cur.tdi << (4 - cur.len))) & 4'hF;
                 end
@@ -129,8 +181,8 @@ class odve_jtag_mon extends uvm_monitor;
                 reset_item(0, idle_cnt);
                 idle_cnt = 0;
             end
+            `odve_cov_sample(odve_jtag_fsm_cg, int'(nxt), int'(state) * 1000 + int'(tms) * 100 + int'(nxt))
             state = nxt;
-            `odve_cov_sample(odve_jtag_fsm_cg, int'(state))
         end
     endtask
 endclass

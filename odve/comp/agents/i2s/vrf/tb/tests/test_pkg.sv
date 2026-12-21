@@ -22,6 +22,7 @@ package test_pkg;
     `include "i2s_gen_test.sv"
     `include "i2s_ws_err_test.sv"
     `include "i2s_timing_err_test.sv"
+    `include "i2s_pattern_test.sv"
 endpackage
 
 `endif

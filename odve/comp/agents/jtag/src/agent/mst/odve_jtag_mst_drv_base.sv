@@ -120,6 +120,16 @@ class odve_jtag_mst_drv_base extends uvm_driver #(odve_jtag_item);
         repeat (req.idle) cyc(1'b0);
     endtask
 
+    // Raw TMS: len TCKs, TMS/TDI from the item bit by bit, TDO sampled per TCK.
+    task do_tms(odve_jtag_item req);
+        bit tdo;
+        req.tdo = '0;
+        for (int unsigned i = 0; i < req.len; i++) begin
+            cycle(req.tms[i], req.tdi[i], tdo);
+            req.tdo[i] = tdo;
+        end
+    endtask
+
     virtual task run_phase(uvm_phase phase);
         vif.tck    <= 1'b0;
         vif.tms    <= 1'b1;
@@ -136,6 +146,7 @@ class odve_jtag_mst_drv_base extends uvm_driver #(odve_jtag_item);
                 JTAG_IR, JTAG_DR: do_scan(req);
                 JTAG_IDLE:      do_idle(req.len);
                 JTAG_GOTO:      goto(req.target);
+                JTAG_TMS:       do_tms(req);
                 default: ;
             endcase
             req.end_state = state;

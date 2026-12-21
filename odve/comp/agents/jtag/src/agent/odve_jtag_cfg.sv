@@ -13,12 +13,14 @@ class odve_jtag_cfg extends uvm_object;
     // monitor checks
     bit check_ir_capture = 1;       // the first two bits out of an IR scan must be 1, 0 (01 captured)
     bit check_tdo_oe     = 1;       // TDO driven exactly in Shift-IR/Shift-DR
+    bit check_tdo_edge   = 1;       // TDO and its enable change only at the falling TCK (or TRST_n)
 
     // slave: the TAP it models (SLV_MEM; in SLV_SEQ the sequence owns the data registers)
     bit [31:0]   idcode         = 32'h1234_5679;
     bit [7:0]    pins           = 8'hA5;
     bit          err_ir_capture = 0;   // fault injection: Capture-IR loads 0000
     bit          err_tdo_oe     = 0;   // fault injection: TDO enabled outside the Shift states
+    bit          err_tdo_edge   = 0;   // fault injection: TDO/enable driven at the rising TCK instead of the falling
 
     function new(string name = "odve_jtag_cfg");
         super.new(name);

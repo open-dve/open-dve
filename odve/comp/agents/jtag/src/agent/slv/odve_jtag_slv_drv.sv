@@ -15,7 +15,10 @@
 //                      as a JTAG_RESET request
 //
 // Fault injection for the monitor's checks: cfg.err_ir_capture (Capture-IR
-// loads 0000), cfg.err_tdo_oe (TDO enabled in every state).
+// loads 0000), cfg.err_tdo_oe (TDO enabled in every state), cfg.err_tdo_edge
+// (TDO and its enable driven right after the rising TCK instead of at the
+// falling edge: the host samples the same bits one edge later, so only the
+// monitor's JTAG_EDGE check can tell).
 class odve_jtag_slv_drv extends uvm_driver #(odve_jtag_item);
     `uvm_component_utils(odve_jtag_slv_drv)
 
@@ -82,6 +85,11 @@ class odve_jtag_slv_drv extends uvm_driver #(odve_jtag_item);
         sr[sr_len - 1] = tdi;
     endfunction
 
+    function void drive_tdo();
+        vif.s_tdo_oe <= odve_jtag_is_shift(state) || cfg.err_tdo_oe;
+        vif.s_tdo    <= odve_jtag_is_shift(state) ? sr[0] : 1'b0;
+    endfunction
+
     virtual task run_phase(uvm_phase phase);
         vif.s_tdo    <= 1'b0;
         vif.s_tdo_oe <= 1'b0;
@@ -106,6 +114,7 @@ class odve_jtag_slv_drv extends uvm_driver #(odve_jtag_item);
                     default: ;
                 endcase
                 state = odve_jtag_next(state, vif.tms);
+                if (cfg.err_tdo_edge) drive_tdo();
             end else begin                       // falling: update, TDO
                 case (state)
                     TLR:    tap.reset(0);
@@ -113,8 +122,7 @@ class odve_jtag_slv_drv extends uvm_driver #(odve_jtag_item);
                     UPD_DR: update_dr();
                     default: ;
                 endcase
-                vif.s_tdo_oe <= odve_jtag_is_shift(state) || cfg.err_tdo_oe;
-                vif.s_tdo    <= odve_jtag_is_shift(state) ? sr[0] : 1'b0;
+                if (!cfg.err_tdo_edge) drive_tdo();
             end
         end
     endtask

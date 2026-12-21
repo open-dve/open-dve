@@ -22,6 +22,8 @@ module top;
     dut_cfg_if  dcfg ();
 
     assign a_if.mclk = clk;
+    assign dcfg.clk  = clk;
+    assign dcfg.rst_n = rst_n;
     assign b_if.mclk = clk;
 
     // the DUT never transmits on port A
@@ -51,9 +53,9 @@ module top;
         .b_clk_oe      (b_if.d_clk_oe),
         .b_sd_o        (b_if.d_sd),
         .b_sd_oe       (b_if.d_sd_oe),
-        .cnt_rx        (),
-        .cnt_tx        (),
-        .cnt_overrun   ()
+        .cnt_rx        (dcfg.cnt_rx),
+        .cnt_tx        (dcfg.cnt_tx),
+        .cnt_overrun   (dcfg.cnt_overrun)
     );
 
 `ifdef ODVE_FCOV

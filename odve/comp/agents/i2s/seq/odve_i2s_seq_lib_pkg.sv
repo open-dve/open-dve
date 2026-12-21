@@ -12,5 +12,6 @@ package odve_i2s_seq_lib_pkg;
     `include "odve_i2s_frame_seq.sv"
     `include "odve_i2s_corner_seq.sv"
     `include "odve_i2s_gap_seq.sv"
+    `include "odve_i2s_pattern_seq.sv"
 endpackage
 `endif

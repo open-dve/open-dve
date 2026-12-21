@@ -15,6 +15,9 @@ package odve_i2s_item_pkg;
     // What user_randomize() puts in a slot
     typedef enum { ODVE_I2S_VAL_RAND, ODVE_I2S_VAL_ZERO, ODVE_I2S_VAL_MAX, ODVE_I2S_VAL_MIN, ODVE_I2S_VAL_SMALL } odve_i2s_val_e;
 
+    // Deterministic frame patterns (seq/odve_i2s_pattern_seq.sv)
+    typedef enum { ODVE_I2S_PAT_ZERO, ODVE_I2S_PAT_ALT, ODVE_I2S_PAT_SILENCE, ODVE_I2S_PAT_IMPULSE } odve_i2s_pat_e;
+
     localparam int unsigned ODVE_I2S_MAX_SLOTS = 8;
 
     `include "odve_i2s_item.sv"

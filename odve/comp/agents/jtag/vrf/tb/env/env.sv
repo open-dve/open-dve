@@ -40,6 +40,7 @@ class env extends uvm_env;
             cfg_s.pins           = cc_o.pins(0);
             cfg_s.err_tdo_oe     = (cc_o.err == "oe");
             cfg_s.err_ir_capture = (cc_o.err == "ircap");
+            cfg_s.err_tdo_edge   = (cc_o.err == "edge");
             uvm_config_db#(odve_jtag_cfg)::set(this, "agt_s", "cfg", cfg_s);
             agt_s = odve_jtag_agent::type_id::create("agt_s", this);
         end
@@ -49,6 +50,10 @@ class env extends uvm_env;
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.jtag_imp);
+        scb_o.vif  = cfg.vif;
+        scb_o.mon  = agt.mon;
+        scb_o.mdrv = agt.drv;
+        if (agt_s != null) scb_o.sdrv = agt_s.slv_drv;
         for (int unsigned k = 0; k < cc_o.n_taps(); k++) begin
             odve_jtag_tap_model m = odve_jtag_tap_model::type_id::create($sformatf("tap%0d", k));
             m.idcode = cc_o.idcode(k);

@@ -22,8 +22,10 @@ A transmitter takes its frames from the sequencer (`cfg.src =
 ODVE_I2S_SRC_SEQ`, `try_next_item` at each frame start, an idle all-zero
 frame when nothing is pending, `item.gap` idle frames before an item) or
 generates `cfg.gen_frames` frames itself (`ODVE_I2S_SRC_GEN`, the
-autonomous counterpart of apb's `SLV_MEM`). Every frame it puts on the bus
-is published on `drv.sent_port`.
+autonomous counterpart of apb's `SLV_MEM`). Every frame window it fills is
+published on `drv.sent_port` at the falling edge that starts it - idle
+frames too, marked `item.idle` - so a scoreboard can account for every
+frame, all-zero ones included.
 
 The monitor (`mon/odve_i2s_mon`) rebuilds every frame from the pins
 (rising-edge sampling), publishes it on `item_collected_port`, samples the
@@ -76,8 +78,14 @@ via `` `odve_rand ``, an item stream spawned per frame).
   port B transmitter, each clock controller or target (config pins); output
   slot k = saturating -(input slot k^1); one frame of buffering, idle frames
   on underrun.
-- Scoreboard `vrf/tb/env/scb.sv`: driver-sent vs. port A monitor (agent TX
-  vs. monitor/receiver agent) and reference model vs. port B monitor.
+- Scoreboard `vrf/tb/env/scb.sv`, frame-indexed (an all-zero frame is
+  audio, never skipped): port A pairs each monitor frame with the driver
+  frame loaded (n - 1/2) SCK periods earlier; port B runs a clock-level
+  model of the DUT's one-frame buffer (ready/load latencies of the
+  synchronisers, idle windows, overruns) and compares every port B frame
+  and, at every frame and at the end, the DUT's `cnt_rx`/`cnt_tx`/
+  `cnt_overrun` (wired through `dut_cfg_if`) with the model's (`SCB_CNT`) -
+  the only way to tell a processed zero frame from an idle window.
 - Plusargs (`vrf/tb/env/cc.sv`, override the test's choices):
 
 | Plusarg | Values | Meaning |
@@ -116,9 +124,10 @@ make run TESTNAME=i2s_lj_test RUN_OPTS+='+i2s_a_clk=rx +i2s_b_clk=rx'
 | `i2s_gen_test` | autonomous transmitter (`SRC_GEN`) | 020 |
 | `i2s_ws_err_test` | WS glitch / frame one SCK short, must be detected; recovery | 010, 011, 012 |
 | `i2s_timing_err_test` | DUT target transmitter at T = 80 ns violates tsr, must be detected | 014 |
+| `i2s_zero_test` / `i2s_alt_test` / `i2s_silence_test` / `i2s_impulse_test` | all-zero data frames; zero/non-zero alternating; 24 frames of silence between data; one +full-scale sample in silence | 019, 027 |
 
 `vrf/work/rlist/submit.list` runs them over formats, word lengths and all
-clock-role combinations (36 runs); `mini.list` has one I2S run. The
+clock-role combinations (45 runs); `mini.list` has one I2S run. The
 requirement -> run table is in doc/req.md.
 
 ## Known limitations
