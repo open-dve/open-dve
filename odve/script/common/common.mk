@@ -117,7 +117,7 @@ O_OBJS= $(foreach d, $(RUN_DIR), $(wildcard $(d)/*.o))
 
 
 mkdir_run :
-	[ ! -d $(RUN_DIR) ] && mkdir $(RUN_DIR) || exit 0;
+	mkdir -p $(RUN_DIR)
 
 
 ###UVM DPI. Questa loads it at run time (-sv_lib); Verilator instead links
@@ -201,84 +201,88 @@ rclean :
 
 aclean : clean rclean 
 
+# The library steps chain with && so that a failing cd/vlib/vmap stops the
+# build there, instead of the next command running in the wrong directory and
+# only the last exit code counting.
 prework : 
-	[ ! -d $(COMP_DIR) ] && mkdir $(COMP_DIR); \
-	cd $(COMP_DIR); \
-	mkdir tb ; \
-	vlib work; \
-	vmap work work; \
-
+	mkdir -p $(COMP_DIR) && cd $(COMP_DIR) && \
+	vlib work && \
+	vmap work work
 
 pretb : 
-	[ ! -d $(COMP_DIR) ] && mkdir $(COMP_DIR); \
-	cd $(COMP_DIR); \
-	mkdir tb ; \
-	vlib tb ; \
+	mkdir -p $(COMP_DIR) && cd $(COMP_DIR) && \
+	vlib tb && \
 	vmap tb tb 
 
 preuvm :
-	[ ! -d $(COMP_DIR) ] && mkdir $(COMP_DIR) ; \
-	cd $(COMP_DIR) ; \
-	mkdir uvm; \
-	vlib uvm; \
+	mkdir -p $(COMP_DIR) && cd $(COMP_DIR) && \
+	vlib uvm && \
 	vmap uvm uvm 
 
 predut :
-	[ ! -d $(COMP_DIR) ] && mkdir $(COMP_DIR) ; \
-	cd $(COMP_DIR) ; \
-	mkdir dut; \
-	vlib dut; \
+	mkdir -p $(COMP_DIR) && cd $(COMP_DIR) && \
+	vlib dut && \
 	vmap dut dut 
 
 auvm : 
-	cd $(COMP_DIR) ;\
+	cd $(COMP_DIR) && \
 	vlog -reportprogress 300 -work uvm -sv $(CCOV_VLOG_OPTS) \
-	-f $(FL_UVM) \
-
+	-f $(FL_UVM)
 
 #	+define+UVM_CMDLINE_NO_DPI \
 #	+define+UVM_REGEX_NO_DPI \
 	
 adut :  
-	cd $(COMP_DIR) ;\
+	cd $(COMP_DIR) && \
 	vlog -reportprogress 300 -work dut -sv $(CCOV_VLOG_OPTS) \
 	-f $(FL_DUT)
 
 atb : 
-	cd $(COMP_DIR) ;\
+	cd $(COMP_DIR) && \
 	vlog -reportprogress 300 -work tb -sv $(CCOV_VLOG_OPTS) \
 	$(COV_DEFS) $(SIM_DEFS) \
 	-f $(FL_TB) \
 	-L dut -L uvm
 
+# Optimise/elaborate the design into tb.$(TOP)_o (vopt). Not part of `all`:
+# vsim elaborates by itself at `make run`, so this is an explicit check only.
 elab : 
-	cd $(COMP_DIR); \
-	vopt $(TOP) tb_pkg_name -o $(TOP)_o \
+	cd $(COMP_DIR) && \
+	vopt tb.$(TOP) -o $(TOP)_o \
 	-work tb \
-	-L dut -L uvm
+	-L dut -L uvm \
 	-l elab.log
 
 ALL_CMD ?= prework preuvm auvm uvm_dpi predut adut pretb $(COV_ALL_CMD) atb elib
 all :  $(ALL_CMD)
 
+# The ALL_CMD steps are an ordered pipeline (libraries, then UVM, DUT, the
+# coverage model, the TB that needs all three, then the run-dir mapping) but
+# are written as sibling prerequisites, so they must not run concurrently:
+# `make -j` (or -j in an inherited MAKEFLAGS) would otherwise start vlog on
+# the TB before its libraries or the generated coverage include exist.
+# Serial here costs nothing - each step is one tool call - and keeps
+# `make atb` etc. usable on their own, which real prerequisites would not.
+.NOTPARALLEL:
+
 # `make lint` is the fast front-of-build check on every path, whatever tool is
 # behind it. Questa has no separate linter, so its analyze steps stand in:
-# everything in ALL_CMD except the DPI build and the elaboration. Under
+# everything in ALL_CMD except the DPI build and the run-dir mapping (elib). Under
 # VERILATOR=1 the agent's Makefile.veri provides the same target as
 # `verilator --lint-only`.
-# Derived from ALL_CMD so an agent that trims ALL_CMD (uart: no UVM layer)
+# Derived from ALL_CMD so an agent that overrides ALL_CMD (none does today)
 # gets a matching lint instead of a vlog run over a filelist it doesn't have.
 LINT_CMD ?= $(filter-out uvm_dpi elib,$(ALL_CMD))
 lint : $(LINT_CMD)
 
 elib : 
-	[ ! -d $(DEFAULT_RUN_DIR) ] && mkdir $(DEFAULT_RUN_DIR); \
-	cp -r -n $(COMP_DIR)/modelsim.ini $(DEFAULT_RUN_DIR); \
-	cd $(DEFAULT_RUN_DIR); \
-	vmap work ./../$(COMP_DIR)/work ;\
-	vmap tb   ./../$(COMP_DIR)/tb   ;\
-	vmap dut  ./../$(COMP_DIR)/dut  ;\
-	vmap uvm  ./../$(COMP_DIR)/uvm  ;
+	mkdir -p $(DEFAULT_RUN_DIR) && \
+	cp -f $(COMP_DIR)/modelsim.ini $(DEFAULT_RUN_DIR) && \
+	cd $(DEFAULT_RUN_DIR) && \
+	vmap work ./../$(COMP_DIR)/work && \
+	vmap tb   ./../$(COMP_DIR)/tb   && \
+	vmap dut  ./../$(COMP_DIR)/dut  && \
+	vmap uvm  ./../$(COMP_DIR)/uvm
 
 
 # The run dir gets this build's library mapping and DPI library every time:
@@ -287,15 +291,13 @@ elib :
 # (An agent that runs without the DPI library may set UVM_DPI_SHARED to
 # modelsim.ini: then the mapping alone is copied.)
 prerun : mkdir_run
-	cp -r -f $(DEFAULT_RUN_DIR)/modelsim.ini $(RUN_DIR); \
-	$(if $(filter modelsim.ini,$(UVM_DPI_SHARED)),,cp -r -f $(COMP_DIR)/$(UVM_DPI_SHARED) $(RUN_DIR);) \
-	
-#cp -r -n $(COMP_DIR)/uvm_dpi.so $(RUN_DIR); \
+	cp -f $(DEFAULT_RUN_DIR)/modelsim.ini $(RUN_DIR)
+	$(if $(filter modelsim.ini,$(UVM_DPI_SHARED)),,cp -f $(COMP_DIR)/$(UVM_DPI_SHARED) $(RUN_DIR))
 
 
 run : prerun 
 	@echo "run: $(if $(TIMEOUT_CMD),time limit $(strip $(TIMEOUT)) min,$(TIMEOUT_NOTE)); $(SEED_NOTE)"
-	cd $(RUN_DIR); \
+	cd $(RUN_DIR) || exit 1; \
 	$(TIMEOUT_CMD) vsim tb.$(TOP) \
 		$(RUN_OPTS) \
 		$(UVM_DPI_C_RUN_OPTS) \

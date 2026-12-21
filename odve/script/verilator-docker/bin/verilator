@@ -11,7 +11,9 @@
 # Run script/verilator-docker/setup.sh once first to fetch the image.
 set -euo pipefail
 
-VERILATOR_DOCKER_IMAGE="${VERILATOR_DOCKER_IMAGE:-verilator/verilator:latest}"
+# Pinned, the same in setup.sh: a new Verilator can change results, and a
+# seed reproduces a run only on the version that made it. Bump both together.
+VERILATOR_DOCKER_IMAGE="${VERILATOR_DOCKER_IMAGE:-verilator/verilator:v5.054}"
 
 if [ -z "${ODVE:-}" ]; then
     echo "verilator (container wrapper): \$ODVE is not set - source sourceme first" >&2

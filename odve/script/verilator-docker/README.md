@@ -14,8 +14,9 @@ the better-tested path on Windows).
 ./setup.sh
 ```
 
-Checks the OS and container engine, then pulls `verilator/verilator:latest`
-(a few hundred MB, once). If no engine is installed it prints per-OS install
+Checks the OS and container engine, then pulls `verilator/verilator:v5.054`
+(a few hundred MB, once; the version is pinned in `setup.sh` and
+`bin/verilator` - `--image <ref>` or `VERILATOR_DOCKER_IMAGE` picks another). If no engine is installed it prints per-OS install
 instructions; `./setup.sh --install-engine` will install podman for you on
 Linux/WSL, or `./setup.sh --install-engine --engine apptainer` installs
 Apptainer instead — both are rootless and need no daemon, so either is a good
@@ -95,8 +96,8 @@ commit the new tarball.
 On a machine **with** internet:
 
 ```bash
-docker pull verilator/verilator:latest
-docker save verilator/verilator:latest | gzip > verilator-image.tar.gz
+docker pull verilator/verilator:v5.054
+docker save verilator/verilator:v5.054 | gzip > verilator-image.tar.gz
 ```
 
 Copy `verilator-image.tar.gz` across, then on the offline machine:
@@ -131,7 +132,7 @@ Apptainer just needs to consume it on the offline one.
 | `VERILATOR_ROOT` | Set it **before** `source sourceme` to use your own native Verilator instead of this wrapper or `native.env`. |
 | `ODVE_VERILATOR_NATIVE_PREFIX` | `--native` only: where to create the conda env. Default `~/opt/verilator-conda`. |
 | `ODVE_CONTAINER_ENGINE` | Pin the engine (`docker`, `podman`, or `apptainer`). Default: docker if present, else podman, else apptainer. |
-| `VERILATOR_DOCKER_IMAGE` | Override the image reference. Default `verilator/verilator:latest`. |
+| `VERILATOR_DOCKER_IMAGE` | Override the image reference. Default `verilator/verilator:v5.054`. |
 | `ODVE_APPTAINER_SIF` | Apptainer only: override the `.sif` file path. Default: derived from the image reference, next to `setup.sh`. |
 
 ## How the wrapper works
@@ -148,6 +149,6 @@ runs as the invoking user).
 
 Apptainer has no daemon and no `docker run`-style image cache — `setup.sh`
 builds/pulls a single `.sif` file next to itself (name derived from the image
-reference, e.g. `verilator_verilator_latest.sif`), and `bin/verilator`
+reference, e.g. `verilator_verilator_v5.054.sif`), and `bin/verilator`
 derives the same path to find it. Delete the file and re-run `setup.sh` to
 force a fresh pull.

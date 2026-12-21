@@ -83,7 +83,7 @@ seeds give unrelated streams and every name its own.
    rng.urand(5, 9)` or `f(rng.u16(), rng.u16())` can differ between
    simulators. Draw into variables, one statement each, or take a wide
    value in one call (`rng.u64()`, `rng.bits(256)`). A draw as a `case` selector, `?:` condition or in an
-   `if` is fine.
+   `if` is fine. `rand_check.py` reports expressions breaking this rule too.
 5. **Keep a stream in a class member, not in a task's local variable** when
    the task forks: Verilator shares the locals of an automatic task that
    contains `fork ... join_any` between concurrent calls.
