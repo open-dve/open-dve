@@ -20,9 +20,11 @@ root for the commands and the wider architecture.
 `vrf/work/rlist/<list>.list` in parallel, printing each run's verdict and log
 as it finishes. `readlist.py` parses the list, `list2json.py` turns entries
 into `make run` commands, `jobrunner.py` runs them, and `runlog.py` decides
-each verdict from that run's own `run.log` (UVM report summary, or the
-`ODVE_TIMEOUT` marker from `common/run.mk`). `example.list` and `comp.cfg`
-document the list/config format. See `AGENTS.md` for the options.
+each verdict from that run's own `run.log` (the last UVM report summary,
+complete with both UVM_ERROR and UVM_FATAL counts, or the `ODVE_TIMEOUT`
+marker from `common/run.mk`). `example.list` documents the list format
+(`comp.cfg` is a sketch `regress.py` does not read). Unit tests:
+`python3 -m unittest discover -s tests`. See `AGENTS.md` for the options.
 
 ## source/ - the environment
 

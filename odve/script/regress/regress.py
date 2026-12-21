@@ -15,6 +15,7 @@ TIMEOUT minutes by the Makefiles (default 180, see script/common/run.mk);
 a run killed on the clock says so in its verdict."""
 import sys
 import argparse
+import glob
 import json
 import os
 import re
@@ -150,6 +151,11 @@ def main():
         exit(1)
     print(json.dumps(cmdsj, indent=4))
 
+    try:
+        run_dirs = l2j.resolve(cmdsj, args.ropts)
+    except ValueError as e:
+        print(f"Bad regression list {tlist} (with -ropts {args.ropts!r}): {e}")
+        exit(1)
     cmdsl = l2j.gencmd(cmdsj, args.ropts, DEFAULT_PLUSARGS)
     names = list(cmdsj)
     jobs = list(zip(names, cmdsl))
@@ -173,12 +179,18 @@ def main():
             print("Compile failed (see output above) -- aborting regression run.")
             exit(1)
 
+    # What a run dir may hold from an earlier regression: the verdict is read
+    # from run.log and the coverage report takes every dump it finds, so a run
+    # that dies before writing its own must not leave the old ones standing in.
+    for name in names:
+        clear_outputs(os.path.join(cwd, run_dirs[name]))
+
     statuses = {}
 
     def on_done(result, done, total):
         """Called as each run finishes: judge it from its log, print the status
         line and (unless -quiet) the log itself, then let the others continue."""
-        log = os.path.join(cwd, list2json.run_dir(result.name, cmdsj[result.name]["cmd"]), "run.log")
+        log = os.path.join(cwd, run_dirs[result.name], "run.log")
         status = parse_run_log(log, result.returncode)
         statuses[result.name] = (status, result, log)
         print(f"\n{RULE}")
@@ -234,25 +246,47 @@ def main():
             print("-exer: every run passed, no errors to extract.")
 
     if args.cov or args.ccov:
-        coverage_report(args, names, cmdsj)
+        coverage_report(args, names, run_dirs)
 
     if failed:
         print("One or more regression runs failed: " + ", ".join(failed))
         exit(1)
 
 
-def coverage_report(args, names, cmdsj):
+# Files a run leaves in its directory that a later regression must not
+# mistake for its own: the log the verdict comes from, the functional-coverage
+# dump and its checkpoints (cov.dump.0/1), the code-coverage databases.
+STALE_OUTPUTS = ("run.log", "cov.dump", "cov.dump.*", "coverage.dat", "cov.ucdb")
+
+
+def clear_outputs(run_dir):
+    """Remove an earlier run's outputs (STALE_OUTPUTS) from run_dir, if any."""
+    for pat in STALE_OUTPUTS:
+        for path in glob.glob(os.path.join(run_dir, pat)):
+            try:
+                os.remove(path)
+            except OSError as e:
+                print(f"warning: cannot remove stale {path}: {e}")
+
+
+def coverage_report(args, names, run_dirs):
     """After the runs: merge the dumps (and the Verilator coverage.dat files)
     into cov/ and print one line. Coverage trouble never changes the exit
     code - the tests decide that - but it is said out loud."""
     covgen = os.path.join(odve, "script", "cov", "covgen.py")
     out = os.path.join(cwd, "cov")
-    run_dirs = [os.path.join(cwd, list2json.run_dir(n, cmdsj[n]["cmd"])) for n in names]
+    run_dirs = [os.path.join(cwd, run_dirs[n]) for n in names]
     print(f"\n{RULE}")
     if args.cov:
-        covmap = os.path.join(cwd, "build", "cov", "covmap.json")
+        # where cov.mk's acov wrote the model: $(COMP_DIR)/cov, COMP_DIR=build
+        # unless -ropts moved it
+        comp_dir = list2json.last_var(args.ropts, "COMP_DIR") or "build"
+        covmap = os.path.join(cwd, comp_dir, "cov", "covmap.json")
         dbfile = os.path.join(out, "cov.db.json")
         os.makedirs(out, exist_ok=True)
+        # a database from an earlier regression must not pass for this one's
+        if os.path.exists(dbfile):
+            os.remove(dbfile)
         r = subprocess.run([sys.executable, covgen, "merge", covmap] + run_dirs + ["-o", dbfile],
                            capture_output=True, text=True)
         for line in (r.stdout + r.stderr).splitlines():
@@ -261,6 +295,9 @@ def coverage_report(args, names, cmdsj):
         if not os.path.isfile(dbfile):
             print("coverage: merge failed:\n" + (r.stdout + r.stderr).strip())
             return
+        if r.returncode != 0:
+            # merge still writes what it could: report it, but say it is partial
+            print(f"coverage: merge exited {r.returncode} - some dumps were not merged (see 'skipped' above)")
         cmd = [sys.executable, covgen, "report", dbfile, "-o", out, "-q"]
         if args.ccov:
             dats = [d for d in run_dirs if os.path.isfile(os.path.join(d, "coverage.dat"))]

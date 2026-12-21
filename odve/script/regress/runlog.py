@@ -7,8 +7,20 @@ import os
 import re
 from dataclasses import dataclass
 
-# "UVM_ERROR :    3" -- a line of the report summary (note the colon).
-_SUMMARY_RE = re.compile(r"^[#\s]*UVM_(ERROR|FATAL)\s*:\s*(\d+)\s*$", re.M)
+# The report summary's severity block, as UVM 1.1d and 1800.2 print it:
+#   --- UVM Report Summary ---
+#   ** Report counts by severity
+#   UVM_INFO :   10
+#   UVM_WARNING :    0
+#   UVM_ERROR :    0
+#   UVM_FATAL :    0
+#   ** Report counts by id
+# The verdict takes the counters of the LAST "counts by severity" header only,
+# and needs both UVM_ERROR and UVM_FATAL in it: a block cut short (a log
+# truncated mid-summary) is no summary.
+_SEV_HDR_RE = re.compile(r"^[#\s]*\*\*\s*Report counts by severity\s*$", re.M)
+# "UVM_ERROR :    3" -- a counter line of that block (note the colon).
+_SEV_LINE_RE = re.compile(r"^[#\s]*UVM_(\w+)\s*:\s*(\d+)\s*$")
 # "UVM_ERROR file.sv(42) @ 100: path [ID] text" -- an actual message line.
 _MESSAGE_RE = re.compile(r"^[#\s]*(UVM_(?:ERROR|FATAL)\s+(?!:).*?)\s*$", re.M)
 # The marker the Makefiles append when `timeout` killed the simulator: such a
@@ -90,6 +102,29 @@ def parse_run_log(path, returncode=0):
     return status
 
 
+def summary_counts(text):
+    """Severity counters of the last UVM report summary in `text`, as
+    {"INFO": n, "WARNING": n, "ERROR": n, "FATAL": n} (whatever the block
+    holds), or None when the log has no summary at all. The block is the run
+    of counter lines right after the last "** Report counts by severity"
+    header, so counters of an earlier summary never fill in for a later one
+    that was cut short."""
+    hdrs = list(_SEV_HDR_RE.finditer(text))
+    if not hdrs:
+        return None
+    counts = {}
+    for line in text[hdrs[-1].end():].splitlines():
+        if not line.strip("# \t"):
+            if counts:
+                break
+            continue
+        m = _SEV_LINE_RE.match(line)
+        if not m:
+            break
+        counts[m.group(1)] = int(m.group(2))
+    return counts
+
+
 def _judge(path, returncode):
     if not os.path.isfile(path):
         return RunStatus(False, f"no run.log at {path}" if returncode == 0
@@ -112,17 +147,16 @@ def _judge(path, returncode):
     if returncode != 0:
         return RunStatus(False, f"make exited {returncode}", last_error=last_error)
 
-    counts = {}
-    for sev, n in _SUMMARY_RE.findall(text):
-        counts[sev] = int(n)        # last summary wins if there are several
-    errors = counts.get("ERROR")
-    fatals = counts.get("FATAL")
-
-    if errors is None and fatals is None:
+    counts = summary_counts(text)
+    if counts is None:
         return RunStatus(False, "no UVM report summary in log (simulation did not finish)",
                          last_error=last_error)
-    errors = errors or 0
-    fatals = fatals or 0
+    missing = [f"UVM_{sev}" for sev in ("ERROR", "FATAL") if sev not in counts]
+    if missing:
+        return RunStatus(False, "incomplete UVM report summary in log (no "
+                         + " / ".join(missing) + " count)", counts.get("ERROR"),
+                         counts.get("FATAL"), last_error)
+    errors, fatals = counts["ERROR"], counts["FATAL"]
     if errors or fatals:
         return RunStatus(False, f"UVM_ERROR={errors} UVM_FATAL={fatals}",
                          errors, fatals, last_error)

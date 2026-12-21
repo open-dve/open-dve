@@ -14,6 +14,8 @@ scan     reads the sources on the filelists (following `include), parses the
          odve_cov_gen.svh, odve_cov_gen_classes.svh and covmap.json. A group it
          cannot understand becomes a stub class plus a warning; the exit code
          is 0 whatever the model looks like - the build is never broken by it.
+         An unexpected exception (a bug, an unreadable file) is an error: exit
+         1, no model written, rather than an empty model that would pass.
 merge    each run's dump (cov.dump at `final`, else the newest complete
          checkpoint cov.dump.0/1) -> one database with per-bin test attribution.
 report   cov.txt, cov.json, cov.html (single file), cov.yaml (PyUCIS YAML),
@@ -69,10 +71,14 @@ def cmd_scan(args):
               f"[{', '.join(summary['groups']) or '-'}], {len(summary['stubs'])} stub(s), "
               f"{summary['n']} bins, model {args.model} hash {summary['hash']} -> {args.out}")
     except Exception:
+        # Not a covergroup outside the subset (those are stubs + warnings,
+        # above): a bug or an unreadable input. An empty model in its place
+        # would build, run and report 0 bins as if that were the design's
+        # coverage, so the build stops here instead.
         traceback.print_exc()
-        gen.generate(Model(), args.out, args.model)
-        print(f"{WARN} covgen scan crashed (see above) - generated an EMPTY coverage model so the build can go on",
-              file=sys.stderr)
+        print(f"[ODVE_COV] error: covgen scan failed (see the traceback above) - no coverage model "
+              f"written to {args.out}; fix the cause or build without FCOV=1", file=sys.stderr)
+        return 1
     return 0
 
 
