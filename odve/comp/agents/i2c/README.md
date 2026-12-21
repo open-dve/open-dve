@@ -12,7 +12,7 @@ their tests: `doc/req.md`.
 | Path | Contents |
 | --- | --- |
 | `intf/odve_i2c_if.sv` | SCL/SDA as open drain without tristates: per-party `*_o/*_oe` (`m_` master, `s_` slave agent, `d_` DUT, `x_` spare), wired-AND with pull-up |
-| `src/item/` | `odve_i2c_item` (one transfer START..STOP), `odve_i2c_slv_item` (one target event), `odve_i2c_item_pkg` |
+| `src/item/` | `odve_i2c_item` (one transfer START..STOP), `odve_i2c_seg` (one segment of it: address bytes with their acknowledges, data), `odve_i2c_slv_item` (one target event), `odve_i2c_item_pkg` |
 | `src/agent/` | `odve_i2c_cfg`, `odve_i2c_agent`, `odve_i2c_sqr`, `odve_i2c_slv_sqr`, `odve_i2c_slv_model` (+ `odve_i2c_mem_model`), the covergroup `odve_i2c_cg` in `odve_i2c_agent_pkg` |
 | `src/agent/mst/` | `odve_i2c_mst_drv_base`: controller, generates SCL |
 | `src/agent/slv/` | `odve_i2c_slv_drv`: target |
@@ -30,7 +30,11 @@ it) - `vrf/list/fl_tb.f` lists it first, as must any TB that uses the agent.
 - `role = ODVE_I2C_MASTER`: sequencer + controller driver. Drive
   `odve_i2c_item`s: `kind` (`I2C_WRITE`, `I2C_READ`, `I2C_WRITE_READ`),
   `addr`, `addr10`, `wdata[$]`, `nrd`; results come back in the item
-  (`addr_ack`, `wack[]`, `wr_nack`, `rdata[]`). `rd_count_hdr`/`rd_extra` read
+  (`aack[]` = the acknowledge of every address byte - A, or A1 A2 [A3] -,
+  `addr_ack` = all of them, `wack[]`, `wr_nack`, `rdata[]`). `I2C_RAW` runs
+  `segs[]` instead: per segment raw address bytes (`abytes`), `wdata` or
+  `nrd`; a NACK ends only that segment, the next follows after Sr, results go
+  into each segment. `rd_count_hdr`/`rd_extra` read
   a count-prefixed block (SMBus). Error injection: `abort_byte`/`abort_bit`
   (STOP inside a written byte), `tmo_byte`/`tmo_cycles` (hold SCL low, then STOP).
 - `role = ODVE_I2C_SLAVE`: target at `addr7` (`en_addr7`) and `addr10`
@@ -48,14 +52,18 @@ it) - `vrf/list/fl_tb.f` lists it first, as must any TB that uses the agent.
   `min_t_low`, `min_t_high`, `min_t_hd_sta`, `min_t_su_sto`, `min_t_buf`.
 
 The monitor (`mon`) publishes one `odve_i2c_item` per transfer on
-`item_collected_port`; errors use the ids `I2C_BUS_ERR` (START/STOP inside a
-byte, SDA ownership, ACKed last read byte) and `I2C_TIMING`; counters
+`item_collected_port`, every segment in `segs[]` and every address byte's
+acknowledge in `aack[]` (a pattern other than write / read / write-read is
+`I2C_RAW`); errors use the ids `I2C_BUS_ERR` (START/STOP inside a byte, SDA
+ownership, ACKed last read byte before Sr or STOP, SCL clocked on after a
+NACK) and `I2C_TIMING`; counters
 `n_seen`, `n_bus_err`, `n_timing_err`, `n_aborted`, `n_stretched`.
 
 ## Testbench and plusargs
 
 `+i2c_slave=dut` (default) puts the RTL target on the bus; `+i2c_slave=mem`
-/ `+i2c_slave=seq` disconnect it and use the slave agent instead. The
+/ `+i2c_slave=seq` disconnect it and use the slave agent instead
+(`+i2c_slave=multi`: both, at different addresses - see Tests). The
 scoreboard (`vrf/tb/env/scb.sv`) models the target independently and checks
 every transfer the monitor reports.
 
@@ -74,14 +82,22 @@ make aclean all run TESTNAME=i2c_rand_test VERILATOR=1    # Verilator
 | `i2c_basic_test` | 7-bit writes, combined reads, current-address reads, pointer-only write | 001-006, 010 |
 | `i2c_addr10_test` | 10-bit write / read / combined, mixed with 7-bit | 007 |
 | `i2c_rand_test` | 60 random transfers, all kinds, 7/10-bit, 0..20 bytes, bad addresses/pointers | 001-008, 010 |
-| `i2c_nack_test` | absent 7/10-bit addresses, header/low-byte mismatch, pointer NACK | 003, 007, 008 |
+| `i2c_nack_test` | absent 7/10-bit addresses, header (A1) / low-byte (A2) mismatch checked per address byte, isolated 10-bit read header (`I2C_RAW`), pointer NACK | 003, 007, 008 |
 | `i2c_stretch_test` | CTRL stretching on, random traffic, then off | 011 |
 | `i2c_gencall_test` | general call 06h reset, 04h NACK, START byte | 009 |
 | `i2c_abort_test` | STOP inside data/address bytes, recovery | 013, 014 |
+| `i2c_sel10_test` | multi-segment `I2C_RAW` transfers: the 10-bit selection kept by Sr + its own read header and lost to any other address after Sr or to STOP; with `+i2c_slave=multi` a second target (slave agent at 51h / 2A6h) on the bus | 007, 019 |
 
-`submit.list`: all seven against the DUT, plus `basic/rand/nack/stretch`
-with `+i2c_slave=mem` and `rand/addr10/gencall/stretch/abort` with
-`+i2c_slave=seq` (16 runs). `mini.list`: `i2c_rand` (dut and seq).
+`submit.list`: all eight against the DUT, plus `basic/rand/nack/stretch`
+with `+i2c_slave=mem`, `rand/addr10/gencall/stretch/abort/sel10` with
+`+i2c_slave=seq` and `sel10` with `+i2c_slave=multi` (19 runs).
+`mini.list`: `i2c_rand` (dut and seq).
+
+`+i2c_slave=multi` puts the RTL target (50h / 2A5h) and the slave agent in
+MEM mode (`TGT2_ADDR7` 51h / `TGT2_ADDR10` 2A6h, same a9..a8) on one bus;
+the scoreboard then models both: the expected acknowledge is the OR of the
+targets, the expected read data the AND of every target still transmitting
+(open drain), so a target that answers when it must not corrupts the data.
 
 ## Known limitations
 

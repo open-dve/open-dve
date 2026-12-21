@@ -47,9 +47,22 @@ data bytes (SMBus 3) - the TB device supports 32.
 PEC (6.4): CRC-8, C(x) = x^8 + x^2 + x + 1, MSB first, initial value 0, over
 every byte of the message from the first START, address bytes (with R/W#)
 included, ACK/NACK and START/STOP excluded; appended by the device that sent
-the last data byte. A target that supports PEC must accept messages with
-and without it, process the message only if the PEC is correct and is
-encouraged to NACK a wrong PEC (6.4.1).
+the last data byte. Every protocol has a variant with and without PEC
+"except for Quick Command and the SMBus Host Notify protocol" (6.4,
+checked against the 3.3 PDF text). A target that supports PEC must accept
+messages with and without it, process the message only if the PEC is
+correct and is encouraged to NACK a wrong PEC (6.4.1).
+
+Known answers used by `smbus_pec_test` (computed outside the testbench,
+bitwise CRC-8 poly 07h init 00h): CRC-8/SMBUS check value "123456789" ->
+F4h; device 3Ah, Write Word cmd 11h data 1234h: `74 11 34 12` -> 70h;
+Read Word cmd 11h answering 1234h: `74 11 75 34 12` -> 14h.
+
+Reading past the PEC (not an SMBus rule; PMBus 1.3.1 Part II 10.8.6, which
+the shared target engine implements for both devices): the device "Send[s]
+all ones (FFh) as long as the host keeps clocking and acknowledging"; the
+PMBus device also flags it (STATUS_CML bit 1, SMBALERT#), the SMBus TB
+device has no status bit for it.
 
 ```
 Read Word with PEC:
@@ -95,7 +108,8 @@ NACKs that byte (end of the read). Writing to the ARA (R/W# = 0) should be NACKe
 Modelled: Quick Command (W/R), Send/Receive Byte, Write/Read Byte, Write/Read
 Word, Process Call, Block Write/Read (0..32 bytes), Block Write-Block Read
 Process Call, each with and without PEC; PEC generation and checking on both
-sides; SMBALERT# with ARA (with and without PEC); clock-low timeout in the
+sides; FFh for every byte read past the PEC, at any length;
+SMBALERT# with ARA (with and without PEC); clock-low timeout in the
 device and its monitor checks; tLOW:SEXT check; NACK of unsupported
 commands, too-large block counts and wrong PECs.
 

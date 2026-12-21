@@ -2,7 +2,8 @@
 
 Spec references are to PMBus 1.3.1 Part II (see `spec.md`). Runs are the
 13 entries of `vrf/work/rlist/submit.list`: `<test>` against the RTL device,
-`_mem` / `_seq` against the slave agent.
+`_mem` / `_seq` against the slave agent. "Rejected by" names the checker
+that fails a wrong implementation.
 
 | ID | Requirement | Spec | Verified by |
 | --- | --- | --- | --- |
@@ -17,10 +18,10 @@ Spec references are to PMBus 1.3.1 Part II (see `spec.md`). Runs are the
 | REQ-PMB-009 | READ_IOUT in LINEAR11 (Y * 2^N); encode/decode helpers. | 7.3, 18.5 | `pmbus_basic_test` (2.5 A, 1.25 A, 0 A; helper checks incl. negative values) |
 | REQ-PMB-010 | STATUS_BYTE (OFF, CML) and STATUS_WORD (+ PG_STATUS#) reflect state; OFF/PG_STATUS# always current. | 17.1, 17.2, 10.2.3 | `pmbus_basic_test`, `pmbus_page_test`, `pmbus_fault_test`; scoreboard compares every status read |
 | REQ-PMB-011 | Unsupported command codes (a manufacturer code, a Table 31 code the device lacks, written or read) and data to read-only codes are NACKed and set STATUS_CML bit 7. | 10.9.2 | `pmbus_fault_test` (dut, mem, seq), `pmbus_rand_test`; `cp_cmd.unsupported`, `cp_cml.cmd_err` |
-| REQ-PMB-012 | A wrong PEC is NACKed, the command is not executed, STATUS_CML bit 5 is set. | 10.8.1 | `pmbus_pec_test` (dut, seq): 6 write commands, read-back unchanged; monitor SMB_PEC count = injected |
-| REQ-PMB-013 | Invalid data (PAGE 2/9/FFh, OPERATION with margining, ON_OFF_CONFIG reserved bits, VOUT_MODE write) is not executed and sets STATUS_CML bit 6. | 10.9.3, 12.1.7, 12.2 | `pmbus_fault_test`, `pmbus_page_test`, `pmbus_rand_test`; `cp_cml.data_err` |
-| REQ-PMB-014 | Too many bytes written: NACK, not executed, bit 6; reading past the PEC: FFh, bit 1; a message starting with a read: FFh, bit 1; a read of the send-only CLEAR_FAULTS: bit 7. | 10.8.5, 10.8.6, 10.9.1 | `pmbus_fault_test` |
-| REQ-PMB-015 | Writing 1s to STATUS_CML clears exactly those bits; CLEAR_FAULTS clears all and releases SMBALERT#; STATUS_BYTE.CML follows STATUS_CML. | 10.2.4, 10.2.5.1, 15.1 | `pmbus_fault_test`, `pmbus_page_test`, `pmbus_pec_test` |
+| REQ-PMB-012 | A wrong PEC is NACKed, the command is not executed, STATUS_CML bit 5 is set. | 10.8.1 | `pmbus_pec_test` (dut, seq): 6 write commands; after each the addressed register (PAGE, OPERATION, ON_OFF_CONFIG, VOUT_COMMAND/READ_VOUT, STATUS_CML) is read back unchanged, and a CLEAR_FAULTS with a wrong PEC must leave an earlier fault bit set (CML 60h). Rejected by: the test's read-backs and CML values, the scoreboard (commits only error-free writes), the monitor's SMB_PEC count = injected. |
+| REQ-PMB-013 | Invalid data (PAGE 2/9/FFh, OPERATION with margining, ON_OFF_CONFIG reserved bits, VOUT_MODE write) is not executed and sets STATUS_CML bit 6. | 10.9.3, 12.1.7, 12.2 | `pmbus_fault_test` (OPERATION, ON_OFF_CONFIG, VOUT_MODE, PAGE read back unchanged after each rejected write), `pmbus_page_test`, `pmbus_rand_test`; scoreboard models every write; `cp_cml.data_err` |
+| REQ-PMB-014 | Too many bytes written: NACK, not executed, bit 6; reading past the PEC: FFh for every further byte however long the host ACKs, bit 1; a message starting with a read: FFh, bit 1; a read of the send-only CLEAR_FAULTS: bit 7. | 10.8.5, 10.8.6, 10.9.1 | `pmbus_fault_test` (dut, mem, seq): over-reads of 1, 3, 255, 256, 257 and 512 bytes past the PEC of PMBUS_REVISION, each followed by STATUS_CML = 02h, STATUS_BYTE.CML, SMBALERT#, its release (ARA or CLEAR_FAULTS) and a normal read. Rejected by: the test (33h, good PEC, every excess byte FFh) and the scoreboard in every run (data, the device's PEC against the CRC of the message, FFh after the PEC, after the ARA answer and after a read at START). Mutation-checked: the previous engine (8-bit counters) returns 33h again 256 bytes in and fails with 18 UVM_ERRORs. |
+| REQ-PMB-015 | Writing 1s to STATUS_CML clears exactly those bits; CLEAR_FAULTS clears all and releases SMBALERT#; a CLEAR_FAULTS with a wrong PEC clears nothing; STATUS_BYTE.CML follows STATUS_CML. | 10.2.4, 10.2.5.1, 15.1 | `pmbus_fault_test`, `pmbus_page_test`, `pmbus_pec_test` |
 | REQ-PMB-016 | Every communication fault notifies the host by SMBALERT#; the ARA read returns the device address and releases it. | 10.2.2, 10.6.1, SMBus A.2 | `pmbus_fault_test`; scoreboard compares SMBALERT# after every message in every run; `cp_alert` |
 | REQ-PMB-017 | Every command works with and without PEC. | 10.8.1, SMBus 6.4 | `pmbus_basic_test` (both passes), `pmbus_pec_test`, `pmbus_rand_test`; `cp_pec` |
 | REQ-PMB-018 | Both roles: host against the RTL device and against the slave agent in MEM and SEQ mode. | - | `_mem` / `_seq` runs |
@@ -36,9 +37,17 @@ protocol) is verified by the smbus agent's own requirements (`../smbus/doc/req.m
 | REQ-PMB-001 | all 13 (monitor), pmbus_fault, pmbus_fault_mem, pmbus_fault_seq (injected) |
 | REQ-PMB-002, 003, 005, 006, 008, 009, 010, 017 | pmbus_basic, pmbus_basic_mem, pmbus_basic_seq (+ pmbus_rand*, pmbus_page*, pmbus_pec*) |
 | REQ-PMB-004 | pmbus_page, pmbus_page_seq, pmbus_basic*, pmbus_rand* |
-| REQ-PMB-007, 011, 013, 014, 015, 016 | pmbus_fault, pmbus_fault_mem, pmbus_fault_seq (+ pmbus_page*, pmbus_rand*) |
+| REQ-PMB-007, 011, 013, 014, 015, 016 | pmbus_fault, pmbus_fault_mem, pmbus_fault_seq (+ pmbus_page*, pmbus_rand*; 015 also pmbus_pec*) |
 | REQ-PMB-012 | pmbus_pec, pmbus_pec_seq |
 | REQ-PMB-018 | the `_mem` and `_seq` runs |
 | REQ-PMB-019 | not verified |
 
 18 requirements verified, 1 not verified.
+
+## Known gaps
+
+- The PMBus device is one specific two-page implementation; the scoreboard
+  models that device, not every behaviour Part II allows (no device profile
+  separating the two yet).
+- `force_proto` messages (a command sent with another protocol) bypass the
+  host's own PEC check; their response is checked by the scoreboard only.

@@ -10,7 +10,11 @@
 //   SMB_SEXT     a target stretched the clock for more than tLOW:SEXT in
 //                one message (4.2.4)
 // Informational: messages ended before the protocol's length (n_short),
-// messages with SCL low >= tTIMEOUT,MIN (item.timeout, n_timeout).
+// messages with SCL low >= tTIMEOUT,MIN (item.timeout, n_timeout), reads
+// that went on past the PEC (n_over; the bytes after the PEC are in
+// item.rd_excess - the device must send FFh, the scoreboards check that).
+// A read longer than its protocol is taken as response + PEC + excess: a
+// device always appends the PEC to a read response (6.4).
 class odve_smbus_mon extends uvm_monitor;
     `uvm_component_utils(odve_smbus_mon)
 
@@ -20,7 +24,7 @@ class odve_smbus_mon extends uvm_monitor;
     odve_smbus_cfg        cfg;
     virtual odve_smbus_if vif;
 
-    int unsigned n_seen = 0, n_pec = 0, n_pec_err = 0, n_short = 0, n_timeout = 0, n_tmo_err = 0, n_sext_err = 0;
+    int unsigned n_seen = 0, n_pec = 0, n_pec_err = 0, n_short = 0, n_timeout = 0, n_tmo_err = 0, n_sext_err = 0, n_over = 0;
 
     `odve_cov_create(odve_smbus_cg)
 
@@ -159,11 +163,16 @@ class odve_smbus_mon extends uvm_monitor;
             end
         endcase
         if (t.kind != I2C_WRITE) begin
-            if (exp_r >= 0 && nr == exp_r + 1) begin
+            if (exp_r >= 0 && nr >= exp_r + 1) begin
                 m.pec_present = 1;
-                m.pec_rx = t.rdata[nr - 1];
+                m.pec_rx = t.rdata[exp_r];
+                for (int i = exp_r + 1; i < nr; i++) begin
+                    m.rd_excess.push_back(t.rdata[i]);
+                    void'(msg.pop_back());          // the PEC covers the message only
+                end
+                if (m.rd_excess.size() > 0) n_over++;
             end
-            m.complete = exp_r >= 0 && (nr == exp_r || nr == exp_r + 1) && (t.kind == I2C_READ || nw == exp_w);
+            m.complete = exp_r >= 0 && nr >= exp_r && (t.kind == I2C_READ || nw == exp_w);
         end
         if (m.pec_present) begin
             n_pec++;

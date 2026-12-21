@@ -71,6 +71,32 @@ class base_test extends uvm_test;
         xfer(it);
     endtask
 
+    // I2C_RAW building blocks: one segment with raw address bytes, then
+    // either written bytes or nrd bytes to read
+    function odve_i2c_seg seg(bit [7:0] abytes[$], bit [7:0] wdata[$] = none, int unsigned nrd = 0);
+        odve_i2c_seg sg = new();
+        sg.abytes = abytes;
+        sg.wdata  = wdata;
+        sg.nrd    = nrd;
+        return sg;
+    endfunction
+
+    // address bytes: 7-bit, 10-bit write (header + low byte), 10-bit read header
+    function bit [7:0] a7(bit [6:0] a, bit rw);
+        return {a, rw};
+    endfunction
+
+    function bit [7:0] hdr10(bit [9:0] a, bit rw);
+        return {5'b11110, a[9:8], rw};
+    endfunction
+
+    // S seg (Sr seg)* P; the item comes back with every segment's results
+    task raw(odve_i2c_seg segs[$], output odve_i2c_item it);
+        it = mk(I2C_RAW, 10'h000);
+        it.segs = segs;
+        xfer(it);
+    endtask
+
     function void rand_bytes(ref bit [7:0] q[$], input int unsigned n);
         q.delete();
         repeat (n) q.push_back(8'(rng.u16()));

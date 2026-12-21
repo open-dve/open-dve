@@ -6,8 +6,13 @@
 // sampled at the end of SCL high. After releasing SCL it waits until the
 // line is really high, so a target may stretch the clock (UM10204 3.1.9).
 //
-// The item's results are written back into it: addr_ack, wack[], wr_nack,
-// rdata[]. A NACK ends the transfer with a STOP. Error injection:
+// The item's results are written back into it: aack[] (every address byte,
+// A1/A2/A3 kept apart), addr_ack (all of them ACKed), wack[], wr_nack,
+// rdata[]. A NACK ends the transfer with a STOP. I2C_RAW runs item.segs
+// instead: each segment's raw address bytes, its data or reads, results
+// into the segment; a NACK ends only that segment, the next one follows
+// after a repeated START (UM10204 3.1.6: after a NACK the controller sends
+// P or Sr), the last one is followed by STOP. Error injection:
 // abort_byte/abort_bit (STOP inside a written byte) and tmo_byte/tmo_cycles
 // (hold SCL low after a byte, then STOP - an SMBus clock-low timeout).
 class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
@@ -135,17 +140,78 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
         ok = 0;
         if (!it.addr10) begin
             wr_byte({it.addr[6:0], rw}, ack);
+            if (!stopped) it.aack.push_back(ack);
         end else begin
             wr_byte({5'b11110, it.addr[9:8], rw}, ack);
-            if (!stopped && ack && !hdr_only) wr_byte(it.addr[7:0], ack);
+            if (!stopped) it.aack.push_back(ack);
+            if (!stopped && ack && !hdr_only) begin
+                wr_byte(it.addr[7:0], ack);
+                if (!stopped) it.aack.push_back(ack);
+            end
         end
         if (stopped) return;
-        it.addr_ack = ack;
+        it.addr_ack = 1;
+        foreach (it.aack[i]) if (!it.aack[i]) it.addr_ack = 0;
         if (!ack) begin
             do_stop();
             return;
         end
         ok = 1;
+    endtask
+
+    // n bytes read, every one ACKed but the last (UM10204 3.1.6 #5: the
+    // controller-receiver NACKs the last byte before P or Sr)
+    task rd_bytes(int unsigned n, odve_i2c_seg sg);
+        bit [7:0] b;
+        bit s;
+        for (int unsigned i = 0; i < n; i++) begin
+            for (int k = 7; k >= 0; k--) begin
+                clock_bit(1'b1, 0, s);
+                b[k] = s;
+            end
+            sg.rdata.push_back(b);
+            it.rdata.push_back(b);
+            clock_bit(!(i + 1 < n), 0, s);
+            sg.mack.push_back(i + 1 < n);
+            after_byte();
+            if (stopped) return;
+        end
+    endtask
+
+    task drive_raw();
+        bit ack, ok;
+        do_start();
+        foreach (it.segs[si]) begin
+            odve_i2c_seg sg;
+            sg = it.segs[si];
+            sg.aack.delete(); sg.wack.delete(); sg.rdata.delete(); sg.mack.delete();
+            if (sg.abytes.size() == 0) `uvm_fatal(get_name(), $sformatf("I2C_RAW segment %0d without an address byte", si))
+            if (si > 0) do_rstart();
+            ok = 1;
+            foreach (sg.abytes[k]) begin
+                wr_byte(sg.abytes[k], ack);
+                if (stopped) return;
+                sg.aack.push_back(ack);
+                it.aack.push_back(ack);
+                if (!ack) begin ok = 0; break; end
+            end
+            if (!ok) continue;
+            if (!sg.is_read()) begin
+                foreach (sg.wdata[k]) begin
+                    wr_byte(sg.wdata[k], ack);
+                    if (stopped) return;
+                    sg.wack.push_back(ack);
+                    it.wack.push_back(ack);
+                    if (!ack) begin it.wr_nack = 1; break; end
+                end
+            end else begin
+                rd_bytes(sg.nrd, sg);
+                if (stopped) return;
+            end
+        end
+        it.addr_ack = it.aack.size() > 0;
+        foreach (it.aack[i]) if (!it.aack[i]) it.addr_ack = 0;
+        do_stop();
     endtask
 
     task drive(odve_i2c_item t);
@@ -157,8 +223,13 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
         stopped = 0;
         it.addr_ack = 0;
         it.wr_nack = 0;
+        it.aack.delete();
         it.wack.delete();
         it.rdata.delete();
+        if (it.kind == I2C_RAW) begin
+            drive_raw();
+            return;
+        end
         need_w = (it.kind != I2C_READ) || it.addr10;
 
         do_start();

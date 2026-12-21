@@ -15,7 +15,9 @@ package odve_smbus_agent_pkg;
 
     // Functional coverage of the SMBus messages (doc/fcov-plan.md 4.1),
     // sampled by the monitor once per message.
-    //   proto    odve_smbus_proto_e     pec/pec_ok  a PEC byte / it matched
+    //   proto    odve_smbus_proto_e     pec/pec_ok  a PEC byte / it matched (pec_ok
+    //                                    sampled only when there is a PEC: Quick
+    //                                    Command and PEC-less messages prove nothing)
     //   ack      every byte ACKed       count       block read byte count
     //   timeout  SCL low >= tTIMEOUT    alert       SMBALERT# low at the end
     //   nw       data bytes written (block write length)
@@ -28,7 +30,7 @@ package odve_smbus_agent_pkg;
             bins ara = {12}; bins unknown = {13};
         }
         cp_pec:     coverpoint pec     { bins no = {0}; bins yes = {1}; }
-        cp_pec_ok:  coverpoint pec_ok  { bins bad = {0}; bins good = {1}; }
+        cp_pec_ok:  coverpoint pec_ok iff (pec) { bins bad = {0}; bins good = {1}; }
         cp_ack:     coverpoint ack     { bins nack = {0}; bins ack = {1}; }
         cp_count:   coverpoint count   { bins zero = {0}; bins one = {1}; bins mid = {[2:31]}; bins max = {32}; }
         cp_nw:      coverpoint nw      { bins zero = {0}; bins one = {1}; bins two = {2}; bins mid = {[3:31]}; bins max = {32}; }

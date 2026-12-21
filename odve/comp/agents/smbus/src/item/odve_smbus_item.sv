@@ -21,6 +21,8 @@ class odve_smbus_item extends uvm_sequence_item;
     int unsigned       tmo_cycles = 0;   // ... this many cycles, then STOP
     int                abort_byte = -1;  // STOP inside this byte ...
     int unsigned       abort_bit  = 3;   // ... after this many bits
+    int unsigned       extra_rd   = 0;   // reads: ACK on and read this many bytes past the message - past
+                                         // the PEC with pec = 1; with pec = 0 the first one is the PEC
 
     // ---- response / observation --------------------------------------------
     bit [7:0]          rdata[$];
@@ -39,6 +41,7 @@ class odve_smbus_item extends uvm_sequence_item;
     int unsigned       nbytes    = 0;    // monitor: bytes on the bus, address bytes included
     bit [7:0]          raw_wr[$];        // monitor: every byte written after the address (command, count, data, PEC ...)
     bit [7:0]          raw_rd[$];        // monitor: every byte read (count, data, PEC ...)
+    bit [7:0]          rd_excess[$];     // bytes read after the PEC (an over-read; a device sends FFh)
 
     // ---- knobs of user_randomize() -----------------------------------------
     odve_rand          rng;
@@ -111,6 +114,11 @@ class odve_smbus_item extends uvm_sequence_item;
             foreach (rdata[i]) s = {s, $sformatf(" %02h", rdata[i])};
         end
         if (pec_present) s = {s, $sformatf(" pec=%02h%s", pec_rx, pec_ok ? "" : "(BAD)")};
+        if (rd_excess.size() > 0) begin
+            int unsigned nff = 0;
+            foreach (rd_excess[i]) if (rd_excess[i] == 8'hFF) nff++;
+            s = {s, $sformatf(" +%0d past PEC (%0d FFh)", rd_excess.size(), nff)};
+        end
         if (!ack)    s = {s, $sformatf(" NACK@%0d", nack_byte)};
         if (timeout) s = {s, " TIMEOUT"};
         if (aborted) s = {s, " ABORTED"};
@@ -124,6 +132,7 @@ class odve_smbus_item extends uvm_sequence_item;
         if (!$cast(o, rhs)) return;
         proto = o.proto; addr = o.addr; cmd = o.cmd; wdata = o.wdata; pec = o.pec; bad_pec = o.bad_pec;
         tmo_byte = o.tmo_byte; tmo_cycles = o.tmo_cycles; abort_byte = o.abort_byte; abort_bit = o.abort_bit;
+        extra_rd = o.extra_rd; rd_excess = o.rd_excess;
         rdata = o.rdata; count = o.count; wcount = o.wcount; addr_ack = o.addr_ack; ack = o.ack; nack_byte = o.nack_byte;
         pec_present = o.pec_present; pec_rx = o.pec_rx; pec_ok = o.pec_ok; complete = o.complete;
         timeout = o.timeout; aborted = o.aborted; alert = o.alert; nbytes = o.nbytes;

@@ -20,6 +20,7 @@ package test_pkg;
     `include "smbus_alert_test.sv"
     `include "smbus_timeout_test.sv"
     `include "smbus_err_test.sv"
+    `include "smbus_overread_test.sv"
 endpackage
 
 `endif

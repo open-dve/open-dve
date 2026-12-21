@@ -14,11 +14,12 @@ module top;
     odve_i2c_if i2c_if (.clk(clk), .rst_n(rst_n));
 
     // The target is the RTL below (default) or the slave agent
-    // (+i2c_slave=mem|seq, see tb/env/cc.sv). Open drain: the DUT's pulls
-    // reach the bus only when it is selected.
+    // (+i2c_slave=mem|seq), or both at different addresses (+i2c_slave=multi),
+    // see tb/env/cc.sv. Open drain: the DUT's pulls reach the bus only when
+    // it is selected.
     bit    dut_en = 1'b1;
     string slave_sel;
-    initial if ($value$plusargs("i2c_slave=%s", slave_sel)) dut_en = (slave_sel == "dut");
+    initial if ($value$plusargs("i2c_slave=%s", slave_sel)) dut_en = (slave_sel == "dut" || slave_sel == "multi");
 
     logic dut_scl_o, dut_scl_oe, dut_sda_o, dut_sda_oe;
     assign i2c_if.d_scl_o  = dut_scl_o;
