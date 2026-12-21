@@ -32,6 +32,7 @@ a standalone testbench against an RTL SPI slave. Protocol summary:
 | `dev[i]` | mode 0, MSB, 8-bit | format of chip select `i`; share the same objects between all cfgs on a bus |
 | `half_period`, `lead`, `trail`, `idle` | 4 | master timing in system clock cycles (SCK half period, tL, tT, tI) |
 | `min_lead`, `min_trail`, `min_idle` | 0 (= `half_period`) | monitor limits |
+| `miso_release` | 4 | monitor: cycles a slave may keep its MISO enable on after its `cs_n` rose (`SPI_MISO_REL`; the RTL slave takes 3) |
 | `slv_cs`, `slv_id`, `slv_nbytes` | 0, `0xA5`, 64 | slave: chip select answered, ID byte, register file size |
 
 Item knobs for the master: `word_gap` (idle cycles between words), `lead` /
@@ -68,7 +69,7 @@ make aclean all run TESTNAME=mode_test VERILATOR=1       # Verilator
 | `burst_test` - whole-file frames, wrap, over-length, command-only, inter-word gaps | dut, seq | 005-007, 016, 017, 019, 020, 022 |
 | `b2b_test` - minimum tL/tT/tI, SCK half periods 4/5/9, alternating slaves | dut, mem | 008, 010-012, 021, 023, 024 |
 | `abort_test` - `cs_n` raised mid-word, read back | dut, mem | 015, 021 |
-| `err_test` - injected tL/tT/tI, CPOL, double select, contention, undriven MISO; each must be reported | dut | 001, 009-014 |
+| `err_test` - injected tL/tT/tI, CPOL, double select, contention, undriven MISO, MISO driven by a deselected slave, MOSI moved after a sampling edge; each must be reported | dut | 001-003, 009-014 |
 
 ## Known limitations
 

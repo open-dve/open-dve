@@ -43,6 +43,11 @@ class odve_spi_cfg extends uvm_object;
     int unsigned min_lead    = 0;
     int unsigned min_trail   = 0;
     int unsigned min_idle    = 0;
+    // MISO release: system clocks a slave may keep its MISO enable on after
+    // its cs_n rose (SPI_MISO_REL). The RTL slave needs 3 - its cs_n goes
+    // through a two-flop synchronizer and the enable is a register - the
+    // slave agent 1.
+    int unsigned miso_release = 4;
 
     // slave role: the chip select it answers and its register model
     int unsigned        slv_cs = 0;

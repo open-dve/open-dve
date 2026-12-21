@@ -58,7 +58,9 @@ class odve_spi_item extends uvm_sequence_item;
             bit [31:0] w = rng.u32();
             mosi.push_back(w & mask());
         end
-        word_gap = rng.chance(gap_pct) ? rng.urand(1, 6) : 0;
+        word_gap = 0;
+        if (rng.chance(gap_pct))                                  // one draw per statement
+            word_gap = rng.urand(1, 6);
     endfunction
 
     function string convert2string();
