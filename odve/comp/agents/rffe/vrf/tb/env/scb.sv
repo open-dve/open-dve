@@ -6,13 +6,22 @@
 // the ones after it; registers beyond NREG are not written. Every read data
 // frame is compared with the model: data from an implemented register, a
 // No Response Frame from an unimplemented one, from an absent USID or after
-// a parity error in the request.
+// a parity error in the request. A read must be driven by a slave exactly
+// when a slave is addressed and took the request (item.slv_drv != 0; an
+// unanswered read is passive: the parked 0 held by the bus keeper). The read
+// data and NRF mask the master driver returns (mst_imp, the receiver's
+// sampling edge: falling, or the next rising edge at half speed) must equal
+// what the monitor sampled independently, read by read in order.
 `uvm_analysis_imp_decl(_rffe)
+`uvm_analysis_imp_decl(_mst)
 
 class scb extends uvm_component;
     `uvm_component_utils(scb)
 
     uvm_analysis_imp_rffe #(odve_rffe_item, scb) rffe_imp;
+    uvm_analysis_imp_mst  #(odve_rffe_item, scb) mst_imp;
+    odve_rffe_item mon_rd[$], mst_rd[$];   // reads not paired yet
+    int unsigned   n_cmp = 0;
 
     bit [3:0]    usids[$] = '{4'h5, 4'hA};
     int unsigned nregs    = 64;
@@ -27,6 +36,7 @@ class scb extends uvm_component;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         rffe_imp = new("rffe_imp", this);
+        mst_imp  = new("mst_imp", this);
     endfunction
 
     function bit present(bit [3:0] u);
@@ -62,6 +72,11 @@ class scb extends uvm_component;
             end
         end else begin
             n_rd++;
+            if ((tr.slv_drv != 0) != (!dropped && present(tr.usid)))
+                `uvm_error(get_name(), $sformatf("%s: read data driven by %b, expected %s", tr.convert2string(), tr.slv_drv,
+                                                 (!dropped && present(tr.usid)) ? "the addressed slave" : "nobody (passive NRF)"))
+            mon_rd.push_back(tr);
+            pair();
             for (int i = 0; i < int'(tr.nbytes); i++) begin
                 int unsigned a   = tr.byte_addr(i);
                 bit          nrf = dropped || !present(tr.usid) || a >= nregs;
@@ -75,9 +90,30 @@ class scb extends uvm_component;
         end
     endfunction
 
+    // the master's returned items: reads are paired with the monitor's
+    function void write_mst(odve_rffe_item it);
+        if (!it.is_read()) return;
+        mst_rd.push_back(it);
+        pair();
+    endfunction
+
+    function void pair();
+        while (mon_rd.size() > 0 && mst_rd.size() > 0) begin
+            odve_rffe_item m = mon_rd.pop_front();
+            odve_rffe_item d = mst_rd.pop_front();
+            bit            same = (m.data.size() == d.data.size()) && (m.nrf_mask == d.nrf_mask);
+            if (same) foreach (m.data[i]) if (m.data[i] !== d.data[i]) same = 0;
+            n_cmp++;
+            if (!same)
+                `uvm_error(get_name(), $sformatf("the master returned %s, the monitor sampled %s", d.convert2string(), m.convert2string()))
+        end
+    endfunction
+
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d writes (%0d broadcast), %0d reads (%0d data frames, %0d NRF, %0d half speed), %0d with a parity error",
-                                        n_wr, n_bcast, n_rd, n_bytes, n_nrf, n_half, n_par_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d writes (%0d broadcast), %0d reads (%0d data frames, %0d NRF, %0d half speed, %0d compared with the master), %0d with a parity error",
+                                        n_wr, n_bcast, n_rd, n_bytes, n_nrf, n_half, n_cmp, n_par_err), UVM_LOW)
+        if (mon_rd.size() != 0 || mst_rd.size() != 0)
+            `uvm_error(get_name(), $sformatf("%0d reads seen by the monitor and %0d returned by the master were not paired", mon_rd.size(), mst_rd.size()))
         if (n_wr + n_rd == 0)
             `uvm_error(get_name(), "no RFFE command sequences observed")
         if (exp_par_err >= 0 && n_par_err != exp_par_err)

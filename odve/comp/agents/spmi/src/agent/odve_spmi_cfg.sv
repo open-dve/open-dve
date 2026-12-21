@@ -17,6 +17,9 @@ class odve_spmi_cfg extends uvm_object;
 
     // monitor
     bit          chk_parity = 1;        // parity errors in master frames and NACKs are UVM_ERRORs (clear for injection tests)
+    bit          chk_park   = 1;        // bus park / ownership violations are UVM_ERRORs; cleared: only counted (mon.n_park)
+    int unsigned drv_lat    = 1;        // TB clocks a driver may take to turn its SDATA enable on after a rising edge
+                                        // and off after a bus park's falling edge (the RTL slaves' oversampling latency)
 
     function new(string name = "odve_spmi_cfg");
         super.new(name);

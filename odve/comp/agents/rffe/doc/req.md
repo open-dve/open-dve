@@ -9,19 +9,19 @@ sources were silent. "Verified by" names what actually runs in `submit`
 coverpoints of `odve_rffe_cg`.
 
 The monitor's checks and the scoreboard run in **every** submit test, on
-every sequence; "all" below means all 17 runs.
+every sequence; "all" below means all 21 runs.
 
 ## Bus, frames, timing
 
 | ID | Requirement | Spec | Verified by |
 | --- | --- | --- | --- |
-| REQ-RFFE-001 | SCLK is driven by the master only; SDATA has one driver at a time; every driver has its own output enable (no tristate resolution). | 2, R3 | monitor: contention check (`oe_all`), "frame not driven by the master alone", "master drives during a read data frame" - all |
+| REQ-RFFE-001 | SCLK is driven by the master only; SDATA has one driver at a time; every driver has its own output enable (no tristate resolution). | 2, R3 | monitor: contention check (`oe_all`); per-bit owner check `chk_owner` (a master frame bit not driven by the master alone for the whole SCLK-high phase, a read data bit driven by the master or by another driver than the first data bit) - all |
 | REQ-RFFE-002 | A sequence starts with an SSC: SDATA rises, then falls, while SCLK is low. The slaves (RTL and agent) and the monitor synchronise on it. | 3, R3 | every sequence of all tests (a missed SSC loses the sequence: the scoreboard's read checks fail) |
 | REQ-RFFE-003 | Command frame = 4-bit USID, 8-bit command, parity, MSB first (13 bits). Address and data frames = 8 bits MSB first + parity. | 3, R3, R5 | monitor decode + scoreboard on all; `cp_kind` |
 | REQ-RFFE-004 | Every frame carries odd parity. | 3, R3 | monitor parity check (`cfg.chk_parity`) silent on all clean tests; `par_err_test` (rffe_par, rffe_par_mem, rffe_par_seq); `cp_perr` |
 | REQ-RFFE-005 | Data is stable at the SCLK falling edge it is sampled at (launched at the rising edge). | 2, R4; assumption for the launch edge | monitor "SDATA changed at the SCLK falling edge" - all |
-| REQ-RFFE-006 | Every write sequence ends with a bus park cycle: the master drives 0 while SCLK is high and releases SDATA at the falling edge. | 3, R4 | monitor "master bus park cycle is not 0" - all |
-| REQ-RFFE-007 | A read turns the bus around: master BPC after its last frame, the addressed slave drives the data frames, then the slave's BPC; the master does not drive during the slave's frames. | 3, R4; assumption for the slave BPC | monitor checks (turnaround, both BPCs) on all reads; `reg_test`, `ext_test`, `extl_test` |
+| REQ-RFFE-006 | Every write sequence ends with a bus park cycle: the master actively drives 0 for the whole SCLK-high phase (a 0 held by the bus keeper does not count) and releases SDATA at the falling edge (within `cfg.drv_lat` = 1 TB clock). | 3 ("Bus park and ownership"), R4; release latency = assumption | monitor `get_bpc` + release watch (`rel_check`): MISSING / WRONG_OWNER / EARLY / LATE / not 0 - silent on all; `park_err_test` (rffe_park, rffe_park_seq): the master driver injects each class (`item.inj_park`), the monitor's count per class must equal the injected count (4 missing, 8 early, 8 late, 4 wrong owner) with no false positive on the clean sequences in between |
+| REQ-RFFE-007 | A read turns the bus around: master BPC after its last frame, the addressed slave drives the data frames, then parks the bus itself (the same driver); a read nobody answers stays undriven, BPC included; the master does not drive during the slave's frames. | 3, R4; assumption for the slave BPC | monitor per-bit owner of the slave's bits and the slave BPC (owner = driver of the first data bit, or nobody) on all reads; scoreboard `slv_drv` check (driven exactly for a read to a present USID without a request parity error: active vs passive NRF); `park_err_test` (MISSING/EARLY/LATE on the turnaround BPC, WRONG_OWNER = master parking the slave's BPC of an unanswered read); `reg_test`, `ext_test`, `extl_test` |
 
 ## Command sequences
 
@@ -44,8 +44,8 @@ every sequence; "all" below means all 17 runs.
 | REQ-RFFE-020 | A write to the broadcast USID 0 is taken by every slave. | 4.1 (assumption) | `bcast_test` (rffe_bcast, rffe_bcast_seq): 50% broadcast writes of every kind, then reads of each slave; scoreboard; `cp_bcast` |
 | REQ-RFFE-021 | A slave answers only its own USID (and 0 for writes): the second RTL slave (USID A) is on the bus in every test. | 4.1, R3 | scoreboard per-USID model, all tests |
 | REQ-RFFE-022 | A read frame from an unimplemented register, an absent USID or after a request the slave ignored is a No Response Frame: all nine bits 0, not a parity error. | 5, R2, R3 | `nrf_test` (rffe_nrf, rffe_nrf_mem), `extl_test`, `boundary_test`, `par_err_test`; scoreboard NRF check; `cp_nrf` |
-| REQ-RFFE-023 | The master agent returns the read data and the NRF mask of every read to its sequence. | - | `nrf_test` (checks the master's items) |
-| REQ-RFFE-024 | Half-speed read: with `cfg.half_speed_read` the master clocks read data frames at half rate and samples on the next rising edge; slaves and monitor handle it, the monitor reports it. | 3, R4 | `half_speed_test` (rffe_hs, rffe_hs_seq): every read seen at half speed, data checked; `cp_half` |
+| REQ-RFFE-023 | The master agent returns the read data and the NRF mask of every read to its sequence. | - | scoreboard: every read the master driver returns (`done_port`) is compared with the monitor's independent sample of the same read - all; `nrf_test` (checks the master's items) |
+| REQ-RFFE-024 | Half-speed read: with `cfg.half_speed_read` the master clocks every read data bit at twice the command period and samples it on the next rising edge; slaves and monitor handle it, the monitor reports it. | 3, R4; exact 2x ratio = assumption | monitor: every data bit period against P and 2*P (`cfg.rate_tol_pct`), the turnaround and slave BPC excluded - a read is half speed only when all its bits are at 2*P, anything else is an irregular clock (UVM_ERROR); half-speed bits taken at the next rising edge and checked against the falling-edge value; scoreboard: those bytes = the bytes the master returned. `half_speed_test` (rffe_hs, rffe_hs_seq): every read seen at half speed, data checked; `hs_rate_test` (rffe_hs_rate, rffe_hs_rate_mem): 1.25x, 1.5x, 3x, alternating 2x/1x and one slow last bit injected (`item.inj_rd_per`, `inj_rd_mix`), 12 irregular reads injected = 12 counted, only the 5 clean 2x reads reported as half speed; `cp_half` |
 | REQ-RFFE-025 | A read addressed to the broadcast USID 0 is ignored by the slaves and reported by the monitor. | 4.1 (assumption) | **not verified** - the master's sequences never generate it and no negative test exists; the RTL slave's `hit` term and the monitor check are in the code but unexercised |
 
 ## Errors
@@ -56,7 +56,7 @@ every sequence; "all" below means all 17 runs.
 | REQ-RFFE-031 | A parity error in an address frame makes the slave ignore the sequence. | 5 (assumption) | `par_err_test` x3 |
 | REQ-RFFE-032 | A parity error in a write data frame drops that frame and the following ones; earlier frames are written. | 5 (assumption) | `par_err_test` x3 |
 | REQ-RFFE-033 | The monitor detects every parity error in master frames (count equals the number injected by the master driver). | 3 | `par_err_test`: `scb.exp_par_err` vs observed |
-| REQ-RFFE-034 | The monitor reports contention, a data change at the sampling edge, a non-zero bus park, a wrong driver, an SSC inside a sequence and unsupported command codes. | 5 | **partially verified**: these checks run in every test and must stay silent (they caught real slave bugs during development - a missing slave BPC); no submit test injects these violations on purpose |
+| REQ-RFFE-034 | The monitor reports contention, a data change at the sampling edge, a bus park violation (missing, wrong owner, early or late release, non-zero), a wrong driver, an irregular read data clock, an SSC inside a sequence and unsupported command codes. | 5 | **partially verified**: all checks run in every test and must stay silent; the bus park classes are injected by `park_err_test` and the read data clock by `hs_rate_test` (counts = injections); contention, setup, a wrong frame driver, an SSC inside a sequence and unsupported codes are not injected by any submit test |
 
 ## Agent roles and modes
 
@@ -69,27 +69,30 @@ every sequence; "all" below means all 17 runs.
 
 ## Traceability: requirement -> submit runs
 
-| Requirement | rffe_reg | rffe_ext | rffe_extl | rffe_bound(_mem) | rffe_bcast(_seq) | rffe_par(_mem/_seq) | rffe_nrf(_mem) | rffe_hs(_seq) | rffe_rand(_mem/_seq) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 001-007 | x | x | x | x | x | x | x | x | x |
-| 010 | x | | | x | x | x | | x | x |
-| 011, 012 | x | | | x | x | x | | x | x |
-| 013, 014 | | x | | x | x | x | x | x | x |
-| 015, 016 | | | x | x | x | x | x | x | x |
-| 017 | | | | x | | | | | |
-| 018 | | | | | | | | | x |
-| 020 | | | | | x | | | | x |
-| 021 | x | x | x | x | x | x | x | x | x |
-| 022 | | x | x | x | | x | x | | x |
-| 023 | | | | | | | x | | |
-| 024 | | | | | | | | x | |
-| 025 | not verified | | | | | | | | |
-| 030-033 | | | | | | x | | | |
-| 034 | partial (silent checks in all) | | | | | | | | |
-| 040 | | | | x (_mem) | | x (_mem) | x (_mem) | | x (_mem) |
-| 041 | | | | | x (_seq) | x (_seq) | | x (_seq) | x (_seq) |
+| Requirement | rffe_reg | rffe_ext | rffe_extl | rffe_bound(_mem) | rffe_bcast(_seq) | rffe_par(_mem/_seq) | rffe_nrf(_mem) | rffe_hs(_seq) | rffe_rand(_mem/_seq) | rffe_park(_seq) | rffe_hs_rate(_mem) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 001-007 | x | x | x | x | x | x | x | x | x | x (006, 007 injected) | x |
+| 010 | x | | | x | x | x | | x | x | | |
+| 011, 012 | x | | | x | x | x | | x | x | x | x |
+| 013, 014 | | x | | x | x | x | x | x | x | x | x |
+| 015, 016 | | | x | x | x | x | x | x | x | x | x |
+| 017 | | | | x | | | | | | | |
+| 018 | | | | | | | | | x | | |
+| 020 | | | | | x | | | | x | | |
+| 021 | x | x | x | x | x | x | x | x | x | x | x |
+| 022 | | x | x | x | | x | x | | x | x | |
+| 023 | x | x | x | x | x | x | x | x | x | x | x |
+| 024 | | | | | | | | x | | | x |
+| 025 | not verified | | | | | | | | | | |
+| 030-033 | | | | | | x | | | | | |
+| 034 | partial | | | | | | | | | x (park classes) | x (read clock) |
+| 040 | | | | x (_mem) | | x (_mem) | x (_mem) | | x (_mem) | | x (_mem) |
+| 041 | | | | | x (_seq) | x (_seq) | | x (_seq) | x (_seq) | x (_seq) | |
 
 Summary: 31 requirements. 29 verified (27 by submit runs, REQ-RFFE-042 by
 `rand_check.py`, REQ-RFFE-050 by the `-cov` regression), REQ-RFFE-034
-partially (checks active but no deliberate violation), REQ-RFFE-025 not
-verified.
+partially (bus park and read clock violations injected; contention, setup,
+frame driver, SSC-inside and unsupported codes not), REQ-RFFE-025 not
+verified. MIPI timing (BPC release latency, the half-speed ratio) is not
+from the specification (members-only): the checks hold the agent to ODVE's
+documented model in `doc/spec.md`.

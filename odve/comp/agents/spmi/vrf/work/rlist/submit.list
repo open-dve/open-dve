@@ -14,3 +14,5 @@ spmi_pm_seq     : TESTNAME=pm_test RUN_OPTS+=+spmi_slave=seq
 spmi_par_mem    : TESTNAME=par_err_test RUN_OPTS+=+spmi_slave=mem
 spmi_par_seq    : TESTNAME=par_err_test RUN_OPTS+=+spmi_slave=seq
 spmi_nrf_seq    : TESTNAME=nrf_test RUN_OPTS+=+spmi_slave=seq
+spmi_park       : TESTNAME=park_err_test
+spmi_park_mem   : TESTNAME=park_err_test RUN_OPTS+=+spmi_slave=mem

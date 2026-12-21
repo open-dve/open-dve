@@ -59,6 +59,7 @@ SDATA __/~~~~\____<S3><S2>... <C0>< P ><A7>... < P ><D7>... < P >        <0>z  <
 - **Parity** [S2]: odd.
 - **Bus park (BPC)** (**assumption**, taken over from RFFE): the current
   driver drives 0 while SCLK is high and releases at the falling edge.
+  What the monitor demands of it: "Bus park and ownership" below.
 - **ACK/NACK** [S2, S6; timing and polarity are **assumptions**]: every
   non-read command (Register 0 Write, all writes, Reset/Sleep/Shutdown/Wakeup)
   ends with: master BPC, one ACK/NACK bit driven by the addressed slave
@@ -67,6 +68,35 @@ SDATA __/~~~~\____<S3><S2>... <C0>< P ><A7>... < P ><D7>... < P >        <0>z  <
   parity).
 - **Read**: master BPC after its last frame, the slave's data frames, slave
   BPC (as in RFFE; **assumption** for SPMI).
+
+### Bus park and ownership (checks of this model)
+
+The monitor records, for every bit, the enables of all SDATA drivers
+(`oe_all`) at every TB clock while SCLK is high, the value at the falling
+edge and the enables after it. With `cfg.drv_lat` = 1 TB clock (the RTL
+slaves oversample SCLK, so they turn their enable on one clock after a
+rising edge and off one clock after a falling edge; the master switches in
+the same clock as SCLK):
+
+- **Owner of a bit**: master frames and the master's BPC - the master, for
+  the whole high phase, nobody else. The slave's bits (read data, or the
+  ACK/NACK bit) - the driver of the first of them (after `drv_lat`), the
+  same driver for every following bit and the slave's BPC; when the first
+  is undriven no slave answered (passive NRF / NACK) and every bit, the BPC
+  included, must stay undriven. The scoreboard knows which case applies
+  (`item.slv_drv` must be non-zero exactly when the SID is present and the
+  command frame - and for a read the address frames - had good parity), so
+  an actively driven NRF/NACK and the bus keeper's 0 are told apart.
+- **BPC violations** (counted per class in `mon.n_park[]`, a UVM_ERROR
+  unless `cfg.chk_park` is cleared): `MISSING` - the owner is never enabled
+  while SCLK is high (the line is only held by the bus keeper, even if that
+  reads 0; an owner still enabled from the previous bit at the rising edge
+  and gone before the falling edge counts as `EARLY`); `WRONG_OWNER` - any
+  other driver is enabled; `EARLY` - the owner is not enabled through the
+  whole high phase up to the falling edge; `LATE` - a driver of the BPC is
+  still enabled `drv_lat` clocks after the falling edge. An actively driven
+  BPC must be 0. The release latency the SPMI specification allows was not
+  available (S1): this is ODVE's model, an **assumption**.
 
 ## 4. Command sequences
 
@@ -110,7 +140,7 @@ the slave agent expose the state as a read-only register at address 0x40
 | Read of an unimplemented register | No Response Frame: nine zeros, parity included, driven by the slave | assumption (taken over from RFFE) |
 | Write to an unimplemented / read-only register | ignored, ACK | assumption |
 | SSC inside a sequence | slaves restart; monitor reports an aborted sequence | assumption |
-| Contention, data change at the sampling edge, wrong driver, non-zero BPC | monitor errors | model checks |
+| Contention, data change at the sampling edge, wrong driver of a bit, BPC missing / wrong owner / released early or late, non-zero BPC | monitor errors | model checks (3) |
 
 ## 6. Timing parameters the agent models
 
@@ -118,6 +148,8 @@ the slave agent expose the state as a read-only register at address 0x40
 | --- | --- | --- |
 | `cfg.sclk_half` | 2 | TB clocks (10 ns) per SCLK half period: SCLK = 25 MHz in simulation (S2 allows up to 26 MHz HS). >= 2: the RTL slave oversamples and answers one clock after an edge. |
 | `cfg.idle_halfs` | 4 | idle half periods between sequences (0 = back to back) |
+| `cfg.drv_lat` | 1 | TB clocks a driver may take to turn its enable on after a rising edge / off after a BPC's falling edge (monitor) |
+| `cfg.chk_park` | 1 | BPC violations are UVM_ERRORs; cleared they are only counted (negative test) |
 
 No analog timing is modelled.
 

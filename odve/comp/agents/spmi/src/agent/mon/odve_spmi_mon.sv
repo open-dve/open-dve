@@ -5,27 +5,60 @@
 // of every non-read command, bus park. One item per complete sequence on
 // item_collected_port, sampled into odve_spmi_cg.
 //
+// Every bit is recorded with: the value at the falling edge, the time of its
+// rising edge, the drivers enabled at any time while SCLK was high (`any`)
+// and the drivers enabled for the whole high phase after the turn-on
+// allowance cfg.drv_lat (`all`). Ownership is checked per bit, not per frame.
+//
 // Protocol checks (UVM_ERROR):
 //   - more than one SDATA driver enabled at once (contention)
 //   - SDATA changing at the SCLK falling edge it is sampled at (setup)
-//   - a master frame not driven by the master, or the master driving during
-//     the slave's read data frames or the ACK/NACK bit (turnaround)
+//   - per bit: a master frame bit not driven by the master alone for the
+//     whole SCLK-high phase; the master driving during the slave's read data
+//     frames or the ACK/NACK bit; a slave bit driven by another driver than
+//     the slave's first bit (an undriven first bit = no slave answers: every
+//     slave bit must then be undriven)
+//   - bus park cycles (cfg.chk_park; always counted in n_park[]): the
+//     expected owner (the master after its last frame; after the read data
+//     or the ACK/NACK bit the driver of the slave's bits, nobody when no
+//     slave answered) must drive it for the whole high phase - MISSING when
+//     nobody drives it (a 0 held by the bus keeper does not count),
+//     WRONG_OWNER when another driver is enabled, EARLY when the owner drops
+//     out before the falling edge, LATE when a driver of the park cycle is
+//     still enabled cfg.drv_lat TB clocks after the falling edge; an
+//     actively driven park cycle must be 0
 //   - a parity error in a master frame, a NACK (both cfg.chk_parity), a
 //     parity error in read data (an NRF - all nine bits 0 - is not one)
-//   - a bus park cycle that is not 0
 //   - an unsupported command code, an SSC inside a sequence
 class odve_spmi_mon extends uvm_monitor;
     `uvm_component_utils(odve_spmi_mon)
+
+    // one observed bit
+    typedef struct packed {
+        bit          b;        // at the falling edge
+        bit          b_rise;   // at the rising edge that started the bit (the previous bit's end)
+        bit [3:0]    any;      // drivers enabled at any sample while SCLK was high
+        bit [3:0]    all;      // drivers enabled at every high sample after cfg.drv_lat
+        int unsigned t_rise;   // TB clock count of the rising edge
+    } bit_s;
 
     uvm_analysis_port #(odve_spmi_item) item_collected_port;
     virtual odve_spmi_if vif;
     odve_spmi_cfg        cfg;
     int unsigned n_seen = 0;
+    int unsigned n_park[5];          // bus park violations by odve_spmi_park_e (index 0 unused)
 
     // sampler state
     bit          sc, sc_q, sd, sd_q, armed, rise, fall, ssc_now;
     bit [3:0]    oe, oe_q;
-    int unsigned t = 0, t_rise = 0, per = 0;
+    int unsigned t = 0, t_rise = 0;
+    int unsigned hi_n = 0;           // samples of the current SCLK-high phase
+    bit [3:0]    hi_any, hi_all;
+    bit          sd_rise;
+    // release watch of the last bus park cycle
+    bit [3:0]    rel_drv = '0;
+    int unsigned rel_t;
+    string       rel_who;
 
     `odve_cov_create(odve_spmi_cg)
 
@@ -36,9 +69,28 @@ class odve_spmi_mon extends uvm_monitor;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         item_collected_port = new("item_collected_port", this);
+        foreach (n_park[i]) n_park[i] = 0;
     endfunction
 
-    // one TB clock: update the edge / SSC detection
+    function int unsigned lat();
+        return (cfg != null) ? cfg.drv_lat : 1;
+    endfunction
+
+    function void park_err(odve_spmi_park_e k, string msg);
+        n_park[int'(k)]++;
+        if (cfg == null || cfg.chk_park) `uvm_error(get_name(), {k.name(), ": ", msg})
+        else                             `uvm_info(get_name(), {"(counted) ", k.name(), ": ", msg}, UVM_MEDIUM)
+    endfunction
+
+    // the drivers of a bus park cycle must be off cfg.drv_lat clocks after its falling edge
+    function void rel_check();
+        if ((oe & rel_drv) != 0)
+            park_err(ODVE_SPMI_PARK_LATE, $sformatf("%s bus park cycle: driver(s) %b still enabled %0d TB clock(s) after the falling edge",
+                                                    rel_who, oe & rel_drv, lat()));
+        rel_drv = '0;
+    endfunction
+
+    // one TB clock: update the edge / SSC detection and the high-phase driver record
     task sample();
         @(posedge vif.clk);
         sc_q = sc;
@@ -49,7 +101,7 @@ class odve_spmi_mon extends uvm_monitor;
         oe   = vif.oe_all;
         t++;
         if (vif.rst_n !== 1'b1) begin
-            armed = 0; rise = 0; fall = 0; ssc_now = 0;
+            armed = 0; rise = 0; fall = 0; ssc_now = 0; rel_drv = '0;
             return;
         end
         if ($countones(oe) > 1)
@@ -58,19 +110,27 @@ class odve_spmi_mon extends uvm_monitor;
         fall    = !sc && sc_q;
         ssc_now = 0;
         if (rise) begin
-            per    = t - t_rise;
-            t_rise = t;
-            armed  = 0;
+            t_rise  = t;
+            armed   = 0;
+            hi_n    = 1;
+            hi_any  = oe;
+            hi_all  = (lat() == 0) ? oe : 4'hF;
+            sd_rise = sd;
+        end else if (sc) begin
+            hi_n++;
+            hi_any |= oe;
+            if (hi_n > lat()) hi_all &= oe;
         end else if (!sc && !sc_q && sd && !sd_q) begin
             armed = 1;
         end else if (!sc && !sc_q && !sd && sd_q && armed) begin
             armed   = 0;
             ssc_now = 1;
         end
+        if (rel_drv != 0 && t >= rel_t) rel_check();
     endtask
 
     // next bit (sampled at the SCLK falling edge); abort = an SSC came first
-    task get_bit(output bit b, output bit [3:0] drv, output bit abort);
+    task get_bit(output bit_s r, output bit abort);
         abort = 0;
         forever begin
             sample();
@@ -79,52 +139,100 @@ class odve_spmi_mon extends uvm_monitor;
         end
         if (sd != sd_q)
             `uvm_error(get_name(), "SDATA changed at the SCLK falling edge it is sampled at")
-        b   = sd;
-        drv = oe_q;      // who drove the bit while SCLK was high
+        r.b      = sd;
+        r.b_rise = sd_rise;
+        r.any    = hi_any;
+        r.all    = hi_all & oe_q;   // the last high sample always counts
+        r.t_rise = t_rise;
     endtask
 
-    // n bits MSB first; drv = OR of the drivers of all bits; lastper = the
-    // SCLK period ending at the last bit's rising edge
-    task get_bits(int n, output bit [12:0] v, output bit [3:0] drv, output int unsigned lastper, output bit abort);
-        bit b;
-        bit [3:0] d;
-        v = '0; drv = '0; lastper = 0;
+    // own = the driver(s) expected for the whole high phase, nobody else
+    function void chk_owner(string what, bit_s r, bit [3:0] own);
+        if ((r.any & ~own) != 0)
+            `uvm_error(get_name(), $sformatf("%s driven by %b, expected %b only", what, r.any, own))
+        else if ((r.all & own) != own)
+            `uvm_error(get_name(), $sformatf("%s not driven by %b for the whole SCLK-high phase (held: %b)", what, own, r.all))
+    endfunction
+
+    // n master bits MSB first, each checked for the master alone; t0/t1 = rising edges of the first two bits
+    task get_mframe(string what, int n, output bit [12:0] v, output int unsigned t0, output int unsigned t1, output bit abort);
+        bit_s r;
+        v = '0; t0 = 0; t1 = 0;
         for (int i = 0; i < n; i++) begin
-            get_bit(b, d, abort);
+            get_bit(r, abort);
             if (abort) return;
-            v   = {v[11:0], b};
-            drv = drv | d;
-            lastper = per;
+            chk_owner($sformatf("%s bit %0d", what, n - 1 - i), r, 4'b0001);
+            v = {v[11:0], r.b};
+            if (i == 0) t0 = r.t_rise;
+            if (i == 1) t1 = r.t_rise;
         end
     endtask
 
-    function void chk_master_frame(string what, bit [3:0] drv);
-        if (drv != 4'b0001)
-            `uvm_error(get_name(), $sformatf("%s not driven by the master alone (drivers %b)", what, drv))
-    endfunction
-
-    // the bus park cycle: one bit, must be 0
-    task get_bpc(string who, output bit abort);
-        bit b;
-        bit [3:0] d;
-        get_bit(b, d, abort);
+    // a bus park cycle owned by `own` (0: nobody may drive it)
+    task get_bpc(string who, bit [3:0] own, output bit_s r, output bit abort);
+        string exp_s = "nobody (no slave answered)";
+        if (own != 0) exp_s = $sformatf("%b", own);
+        get_bit(r, abort);
         if (abort) return;
-        if (b !== 1'b0) `uvm_error(get_name(), $sformatf("%s bus park cycle is not 0", who))
+        if ((r.any & ~own) != 0)
+            park_err(ODVE_SPMI_PARK_WRONG_OWNER, $sformatf("%s bus park cycle driven by %b, expected %s", who, r.any, exp_s));
+        else if (own != 0 && (r.any & own) == 0)
+            park_err(ODVE_SPMI_PARK_MISSING, $sformatf("%s bus park cycle not driven by %b (SDATA=%0b only held by the bus keeper)", who, own, r.b));
+        else if (own != 0 && (r.all & own) != own)
+            park_err(ODVE_SPMI_PARK_EARLY, $sformatf("%s bus park cycle: %b released SDATA before the falling edge", who, own));
+        else if (own != 0 && r.b !== 1'b0)
+            `uvm_error(get_name(), $sformatf("%s bus park cycle is not 0", who))
+        if (r.any != 0) begin
+            rel_drv = r.any;
+            rel_t   = t + lat();
+            rel_who = who;
+            if (t >= rel_t) rel_check();
+        end
+    endtask
+
+    // after the sequence's last bus park: wait for its release check
+    task settle();
+        while (rel_drv != 0) begin
+            sample();
+            if (ssc_now) rel_drv = '0;
+        end
+    endtask
+
+    // the slave's bits after the master's park cycle: n bits, then the slave's park cycle
+    task get_slave(odve_spmi_item tr, int unsigned n, string what, output bit [143:0] bits, output bit abort);
+        bit_s     r, bp;
+        bit [3:0] sown = '0;
+        bits = '0;
+        for (int k = 0; k < int'(n); k++) begin
+            string w = $sformatf("%s bit %0d", what, k);
+            get_bit(r, abort);
+            if (abort) return;
+            if (k == 0) begin
+                sown       = r.all & 4'b1110;
+                tr.slv_drv = sown;
+            end
+            if (r.any[0])
+                `uvm_error(get_name(), $sformatf("the master drives SDATA during the slave's %s", w))
+            else
+                chk_owner(w, r, sown);
+            bits = {bits[142:0], r.b};
+        end
+        get_bpc("slave", sown, bp, abort);
     endtask
 
     // follows one sequence after its SSC; abort = another SSC started inside it
     task collect(output bit abort);
         odve_spmi_item tr = odve_spmi_item::type_id::create("tr");
         bit [12:0]   v;
-        bit [3:0]    drv;
-        int unsigned per_x;
+        bit [143:0]  sb;
+        bit_s        bp;
+        int unsigned t0, t1;
         bit [7:0]    c;
         bit          perr, nrf;
         int          addr_cls;
 
-        get_bits(13, v, drv, per_x, abort);
+        get_mframe("command frame", 13, v, t0, t1, abort);
         if (abort) return;
-        chk_master_frame("command frame", drv);
         tr.sid         = v[12:9];
         c              = v[8:1];
         tr.cmd_par_err = !(^v);
@@ -133,9 +241,8 @@ class odve_spmi_mon extends uvm_monitor;
             return;
         end
         for (int i = 0; i < int'(tr.naddr()); i++) begin
-            get_bits(9, v, drv, per_x, abort);
+            get_mframe("address frame", 9, v, t0, t1, abort);
             if (abort) return;
-            chk_master_frame("address frame", drv);
             tr.addr = {tr.addr[7:0], v[8:1]};
             if (!(^v[8:0])) tr.addr_par_err = 1;
         end
@@ -143,39 +250,35 @@ class odve_spmi_mon extends uvm_monitor;
             if (tr.has_wdata()) begin
                 tr.data = new[tr.nbytes];
                 for (int i = 0; i < int'(tr.nbytes); i++) begin
-                    get_bits(9, v, drv, per_x, abort);
+                    get_mframe($sformatf("write data frame %0d", i), 9, v, t0, t1, abort);
                     if (abort) return;
-                    chk_master_frame("write data frame", drv);
                     tr.data[i] = v[8:1];
                     if (!(^v[8:0]) && tr.data_par_err_idx < 0) tr.data_par_err_idx = i;
                 end
             end
-            get_bpc("master", abort);
+            get_bpc("master", 4'b0001, bp, abort);
             if (abort) return;
-            get_bits(1, v, drv, per_x, abort);
+            get_slave(tr, 1, "ACK/NACK", sb, abort);
             if (abort) return;
-            if (drv[0]) `uvm_error(get_name(), "the master drives SDATA during the ACK/NACK cycle")
-            tr.ack = v[0];
+            tr.ack = sb[0];
         end else begin
-            get_bpc("master (read turnaround)", abort);
+            get_bpc("master (read turnaround)", 4'b0001, bp, abort);
+            if (abort) return;
+            get_slave(tr, 9 * tr.nbytes, "read data", sb, abort);
             if (abort) return;
             tr.data = new[tr.nbytes];
             for (int i = 0; i < int'(tr.nbytes); i++) begin
-                get_bits(9, v, drv, per_x, abort);
-                if (abort) return;
-                if (drv[0])
-                    `uvm_error(get_name(), "the master drives SDATA during a read data frame")
-                tr.data[i] = v[8:1];
-                if (v[8:0] == 9'h0)  tr.nrf_mask[i] = 1'b1;
-                else if (!(^v[8:0])) `uvm_error(get_name(), $sformatf("read data frame %0d: parity error (0x%03h)", i, v[8:0]))
+                bit [8:0] f = sb[9 * (int'(tr.nbytes) - 1 - i) +: 9];
+                tr.data[i] = f[8:1];
+                if (f == 9'h0)  tr.nrf_mask[i] = 1'b1;
+                else if (!(^f)) `uvm_error(get_name(), $sformatf("read data frame %0d: parity error (0x%03h)", i, f))
             end
         end
-        get_bpc("slave", abort);
-        if (abort) return;
+        settle();
 
         perr = tr.cmd_par_err || tr.addr_par_err || tr.data_par_err_idx >= 0;
         if (cfg != null && cfg.chk_parity) begin
-            if (perr)                      `uvm_error(get_name(), {"parity error in a master frame: ", tr.convert2string()})
+            if (perr)                          `uvm_error(get_name(), {"parity error in a master frame: ", tr.convert2string()})
             else if (!tr.is_read() && !tr.ack) `uvm_error(get_name(), {"NACK: ", tr.convert2string()})
         end
         n_seen++;
@@ -189,11 +292,17 @@ class odve_spmi_mon extends uvm_monitor;
     virtual task run_phase(uvm_phase phase);
         bit abort;
         forever begin
-            do sample(); while (!ssc_now);
+            while (!ssc_now) sample();
             do begin
                 collect(abort);
                 if (abort) `uvm_error(get_name(), "SSC inside a command sequence: the sequence was aborted")
             end while (abort);
         end
     endtask
+
+    virtual function void report_phase(uvm_phase phase);
+        if (n_park[1] + n_park[2] + n_park[3] + n_park[4] != 0)
+            `uvm_info(get_name(), $sformatf("bus park violations: %0d missing, %0d wrong owner, %0d early release, %0d late release",
+                                            n_park[1], n_park[2], n_park[3], n_park[4]), UVM_LOW)
+    endfunction
 endclass

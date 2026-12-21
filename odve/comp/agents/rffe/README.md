@@ -29,7 +29,7 @@ against each other and against RTL, on ModelSim and Verilator.
 `cfg.role`:
 - `ODVE_RFFE_MASTER` - sequencer + `odve_rffe_mst_drv_base`: SSC, frames with
   odd parity, bus park, read turnaround; writes read data and the NRF mask
-  back into the item.
+  back into the item and publishes every completed item on `drv.done_port`.
 - `ODVE_RFFE_SLAVE` - `odve_rffe_slv_drv`, answering `cfg.usid` (and USID 0
   for writes), with `cfg.slv_mode`:
   - `ODVE_RFFE_SLV_MEM` - registers inside the driver (`cfg.nregs`).
@@ -46,25 +46,38 @@ against each other and against RTL, on ModelSim and Verilator.
 | `usid` | 5 | slave: its USID |
 | `nregs` | 64 | slave MEM mode: implemented registers |
 | `chk_parity` | 1 | monitor: parity errors in master frames are `UVM_ERROR`s (clear when injecting) |
+| `chk_park` | 1 | monitor: bus park violations are `UVM_ERROR`s; cleared they are only counted in `mon.n_park[]` |
+| `chk_rate` | 1 | monitor: an irregular read data clock is a `UVM_ERROR`; cleared it is only counted in `mon.n_rate_err` |
+| `drv_lat` | 1 | monitor: TB clocks a driver may take to switch its enable on after a rising edge / off after a bus park |
+| `rate_tol_pct` | 10 | monitor: tolerance of a read data bit period against the command period P or 2*P |
 
 Item knobs for `user_randomize()` (via `` `odve_rand(item) ``, values from the
 `odve_rand` stream `item.rng` the sequence hands over): `kind_mask`, `usids`,
 `nregs`, `oor_pct`, `bcast_pct`, `inj_pct`. `inj_par_frame` (0 = command,
 then address, then write data frames) makes the master invert that frame's
-parity bit.
+parity bit. Negative-test knobs of the master: `inj_park` (`odve_rffe_park_e`:
+missing / early / late master bus park, or the master parking the slave's
+cycle of a read = wrong owner), `inj_rd_per` (every read data bit lasts that
+many TB clocks) and `inj_rd_mix` (1: alternate 2x/1x the command period,
+2: only the last data bit twice as long).
 
 Monitor checks (`UVM_ERROR`): SDATA contention, data change at the sampling
-edge, master frames not driven by the master alone, the master driving during
-read data, parity errors (master frames: `chk_parity`; read data: always),
-non-zero bus park, read to USID 0, unsupported command code, SSC inside a
-sequence. Coverage `odve_rffe_cg`: kind, length, address class, broadcast,
+edge, per-bit ownership (master frame bits driven by the master alone for the
+whole SCLK-high phase; read data bits by the driver of the first one, never
+the master), bus park cycles (missing, wrong owner, early or late release,
+non-zero; `chk_park`), the read data clock (every bit period at P or 2*P,
+the same for the whole read; `chk_rate`), parity errors (master frames:
+`chk_parity`; read data: always), read to USID 0, unsupported command code,
+SSC inside a sequence (doc/spec.md, "Bus park and ownership"). Coverage `odve_rffe_cg`: kind, length, address class, broadcast,
 parity error, NRF, half speed, write/read transitions, kind x parity error.
 
 ## Testbench
 
 Two slaves on one bus: the primary (USID 5) is the RTL `dut_i` or the slave
 agent, the secondary (USID A) is always the RTL `dut2_i`. The scoreboard
-models both register files and checks every read data frame.
+models both register files and checks every read data frame, that a read is
+driven by a slave exactly when one must answer, and that the master driver
+returned the same bytes the monitor sampled.
 
 | Plusarg | Values |
 | --- | --- |
@@ -95,6 +108,8 @@ make all run TESTNAME=rand_test VERILATOR=1     # Verilator
 | rffe_nrf / rffe_nrf_mem | nrf_test | dut / mem | 022, 023 |
 | rffe_hs / rffe_hs_seq | half_speed_test | dut / seq | 024 |
 | rffe_rand / rffe_rand_mem / rffe_rand_seq | rand_test | dut / mem / seq | 018, 040, 041 |
+| rffe_park / rffe_park_seq | park_err_test | dut / seq | 006, 007, 034 (bus park injection) |
+| rffe_hs_rate / rffe_hs_rate_mem | hs_rate_test | dut / mem | 024, 034 (read clock injection) |
 
 Requirements 001-007 and 021 are checked in every run by the monitor and the
 scoreboard. `mini.list`: `rffe_rand`.

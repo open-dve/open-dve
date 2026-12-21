@@ -17,6 +17,12 @@ class odve_rffe_cfg extends uvm_object;
 
     // monitor
     bit          chk_parity = 1;        // parity errors in master frames are UVM_ERRORs (clear for injection tests)
+    bit          chk_park   = 1;        // bus park / ownership violations are UVM_ERRORs; cleared: only counted (mon.n_park)
+    bit          chk_rate   = 1;        // an irregular read data clock is a UVM_ERROR; cleared: only counted (mon.n_rate_err)
+    int unsigned drv_lat    = 1;        // TB clocks a driver may take to turn its SDATA enable on after a rising edge
+                                        // and off after a bus park's falling edge (the RTL slaves' oversampling latency)
+    int unsigned rate_tol_pct = 10;     // a read data bit period matches the command period P (full speed) or 2*P
+                                        // (half speed) when it is within this many % of it
 
     function new(string name = "odve_rffe_cfg");
         super.new(name);

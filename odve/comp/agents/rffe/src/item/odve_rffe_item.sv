@@ -17,12 +17,24 @@ class odve_rffe_item extends uvm_sequence_item;
 
     // master: invert the parity bit of this frame, -1 = none
     int              inj_par_frame = -1;
+    // master: bus park injection. MISSING / EARLY / LATE act on the master's
+    // own bus park cycle (after its last frame); WRONG_OWNER makes the master
+    // drive the slave's bus park cycle of a read itself (no effect on writes).
+    odve_rffe_park_e inj_park = ODVE_RFFE_PARK_OK;
+    // master: read data clock injection. inj_rd_per != 0: every read data bit
+    // lasts inj_rd_per TB clocks instead of the nominal period; inj_rd_mix = 1:
+    // the data bits alternate between twice the command period (even bits) and
+    // the command period (odd bits); inj_rd_mix = 2: only the last data bit
+    // lasts twice the nominal period of the current mode.
+    int unsigned     inj_rd_per = 0;
+    int unsigned     inj_rd_mix = 0;
 
     // observed by the monitor
     bit              cmd_par_err  = 0;
     bit              addr_par_err = 0;
     int              data_par_err_idx = -1;   // first write data frame with a parity error
-    bit              half_speed = 0;          // read data clocked at a lower SCLK rate than the command
+    bit              half_speed = 0;          // every read data bit period is twice the command period (cfg.rate_tol_pct)
+    bit [3:0]        slv_drv    = '0;         // read: the driver(s) of the slave's data frames (oe_all bits), 0 = no slave answered (passive)
 
     // knobs of user_randomize()
     odve_rand        rng;
@@ -156,6 +168,9 @@ class odve_rffe_item extends uvm_sequence_item;
         if (addr_par_err)         s = {s, " ADDR_PAR_ERR"};
         if (data_par_err_idx >= 0) s = {s, $sformatf(" DATA_PAR_ERR@%0d", data_par_err_idx)};
         if (half_speed)           s = {s, " HALF_SPEED"};
+        if (inj_park != ODVE_RFFE_PARK_OK) s = {s, " inj_park=", inj_park.name()};
+        if (inj_rd_per != 0)      s = {s, $sformatf(" inj_rd_per=%0d", inj_rd_per)};
+        if (inj_rd_mix != 0)      s = {s, $sformatf(" inj_rd_mix=%0d", inj_rd_mix)};
         return s;
     endfunction
 endclass
