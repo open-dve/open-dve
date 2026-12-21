@@ -8,7 +8,7 @@ class env extends uvm_env;
     cc             cc_o;
     odve_i2c_agent agt;       // master
     odve_i2c_cfg   cfg;
-    odve_i2c_agent agt_s;     // slave agent, +i2c_slave=mem|seq
+    odve_i2c_agent agt_s;     // slave agent, +i2c_slave=mem|seq|multi
     odve_i2c_cfg   cfg_s;
     scb            scb_o;
 
@@ -35,12 +35,16 @@ class env extends uvm_env;
             cfg_s.slv_mode = (cc_o.slave == "seq") ? ODVE_I2C_SLV_SEQ : ODVE_I2C_SLV_MEM;
             cfg_s.has_mon  = 0;
             cfg_s.vif      = vif;
-            cfg_s.addr7    = TGT_ADDR7;
-            cfg_s.addr10   = TGT_ADDR10;
+            cfg_s.addr7    = (cc_o.slave == "multi") ? TGT2_ADDR7  : TGT_ADDR7;
+            cfg_s.addr10   = (cc_o.slave == "multi") ? TGT2_ADDR10 : TGT_ADDR10;
             uvm_config_db#(odve_i2c_cfg)::set(this, "agt_s", "cfg", cfg_s);
             agt_s = odve_i2c_agent::type_id::create("agt_s", this);
         end
         scb_o = scb::type_id::create("scb_o", this);
+        // the scoreboard models every target on the bus: the DUT or the slave
+        // agent at TGT_*, and with multi the slave agent at TGT2_* as well
+        scb_o.add_target(TGT_ADDR7, TGT_ADDR10);
+        if (cc_o.slave == "multi") scb_o.add_target(TGT2_ADDR7, TGT2_ADDR10);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);

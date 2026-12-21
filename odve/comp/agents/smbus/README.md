@@ -46,10 +46,13 @@ layer `vrf/dut/odve_smbus_tgt_eng.sv` is in turn reused by the pmbus DUT.
 - Timeouts (cycles, 1 ms = 20): `t_timeout_min` 500, `t_timeout_max` 700,
   `t_timeout_dev` 600 (the slave's reset), `t_low_sext` 500.
 - Items: `proto`, `addr`, `cmd`, `wdata`, `pec`; injection `bad_pec`,
-  `tmo_byte`/`tmo_cycles`, `abort_byte`/`abort_bit`; results `ack`,
-  `nack_byte`, `rdata`, `count`, `pec_present`, `pec_ok`.
+  `tmo_byte`/`tmo_cycles`, `abort_byte`/`abort_bit`, `extra_rd` (read on
+  past the message: an over-read); results `ack`, `nack_byte`, `rdata`,
+  `count`, `pec_present`, `pec_ok`, `rd_excess` (bytes after the PEC).
 - Monitor error ids: `SMB_PEC`, `SMB_TIMEOUT`, `SMB_SEXT`; counters `n_seen`,
-  `n_pec_err`, `n_timeout`, `n_short`.
+  `n_pec_err`, `n_timeout`, `n_short`, `n_over`. A read longer than its
+  protocol is decoded as response + PEC + `rd_excess`. `cp_pec_ok` is
+  sampled only when a PEC was transferred.
 
 ## The TB device (`vrf/dut/dut.sv` = `odve_smbus_ref_model`)
 
@@ -76,12 +79,13 @@ make aclean all run TESTNAME=smbus_rand_test [VERILATOR=1]
 | --- | --- | --- |
 | `smbus_proto_test` | every protocol, without and with PEC | 002-010, 012 |
 | `smbus_rand_test` | 50 random messages over the command set | 001-013 |
-| `smbus_pec_test` | wrong PECs from the host (and the device, agent modes) | 011, 013 |
+| `smbus_pec_test` | known-answer PEC vectors (helper and bus), wrong PECs from the host (and the device, agent modes) | 010, 011, 013 |
 | `smbus_alert_test` | SMBALERT#, ARA with/without PEC, CLEAR_STATUS | 013, 014 |
 | `smbus_timeout_test` | 800-cycle clock-low holds in write and read, 300-cycle hold | 015 |
 | `smbus_err_test` | unsupported codes, count 33, read of a send-only code, short message | 016, 017 |
+| `smbus_overread_test` | reads continued 3/255/256/257/512 bytes past the PEC (Read Byte), long over-reads of Read Word, Block Read, Process Call, Receive Byte: FFh only, no status, recovery | 021 |
 
-`submit.list`: all six on the DUT, five with `mem`, five with `seq` (16 runs).
+`submit.list`: all seven on the DUT, six with `mem`, five with `seq` (18 runs).
 
 ## Known limitations
 

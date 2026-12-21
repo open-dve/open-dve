@@ -14,3 +14,6 @@ i2c_addr10_seq   : TESTNAME=i2c_addr10_test  RUN_OPTS+=+i2c_slave=seq
 i2c_gencall_seq  : TESTNAME=i2c_gencall_test RUN_OPTS+=+i2c_slave=seq
 i2c_stretch_seq  : TESTNAME=i2c_stretch_test RUN_OPTS+=+i2c_slave=seq
 i2c_abort_seq    : TESTNAME=i2c_abort_test   RUN_OPTS+=+i2c_slave=seq
+i2c_sel10        : TESTNAME=i2c_sel10_test
+i2c_sel10_multi  : TESTNAME=i2c_sel10_test   RUN_OPTS+=+i2c_slave=multi
+i2c_sel10_seq    : TESTNAME=i2c_sel10_test   RUN_OPTS+=+i2c_slave=seq

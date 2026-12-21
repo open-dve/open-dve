@@ -8,6 +8,11 @@
 //     block register and block process call, STATUS, the ARA answer
 //   * SMBALERT# at the end of every message against the expected state
 //   * writes take effect only when complete, error free and not timed out
+//   * an over-read (the host ACKs the PEC and reads on): every byte after
+//     the PEC is FFh, however many (PMBus Part II 10.8.6; the counters of
+//     the RTL engine must not wrap back into the response)
+//   * a read cut short (aborted / short message) is still checked for the
+//     bytes that did arrive
 `uvm_analysis_imp_decl(_smbus)
 
 class scb extends uvm_component;
@@ -20,7 +25,7 @@ class scb extends uvm_component;
     bit [15:0] wregs[4];
     bit [7:0]  blk[$];
     bit        st_tmo, st_quick, st_alert_req, st_cmd_err, st_pec_err, alert;
-    int unsigned n_msg = 0, n_rd_bytes = 0, n_commit = 0, n_err = 0, n_nack_exp = 0;
+    int unsigned n_msg = 0, n_rd_bytes = 0, n_commit = 0, n_err = 0, n_nack_exp = 0, n_excess = 0;
 
     function new(string name = "scb", uvm_component parent = null);
         super.new(name, parent);
@@ -53,11 +58,24 @@ class scb extends uvm_component;
         end
     endfunction
 
+    // the bytes that arrived of a read that ended early
+    function void chk_prefix(odve_smbus_item m, bit [7:0] exp[$]);
+        foreach (m.rdata[i]) begin
+            if (i >= exp.size()) break;
+            n_rd_bytes++;
+            if (m.rdata[i] !== exp[i]) err(m, $sformatf("data byte %0d = 0x%02h, expected 0x%02h (short message)", i, m.rdata[i], exp[i]));
+        end
+    endfunction
+
     function void write_smbus(odve_smbus_item m);
         odve_smbus_cmd_e k;
         bit exp_ack, cmd_err, pec_err, rd_unsup;
         bit [7:0] exp[$];
         n_msg++;
+        foreach (m.rd_excess[i]) begin
+            n_excess++;
+            if (m.rd_excess[i] !== 8'hFF) err(m, $sformatf("byte %0d past the PEC = 0x%02h, expected FFh", i, m.rd_excess[i]));
+        end
         if (m.alert != alert) err(m, $sformatf("SMBALERT# %s, expected %s", m.alert ? "asserted" : "released", alert ? "asserted" : "released"));
 
         if (m.addr == SMB_ARA_ADDR) begin
@@ -117,8 +135,10 @@ class scb extends uvm_component;
             endcase
             if (m.complete && m.proto inside {SMB_BLOCK_READ, SMB_BLOCK_PROC_CALL} && m.count != exp.size())
                 err(m, $sformatf("byte count %0d, expected %0d", m.count, exp.size()));
-            if (m.complete && m.proto inside {SMB_READ_BYTE, SMB_READ_WORD, SMB_PROC_CALL, SMB_BLOCK_READ, SMB_BLOCK_PROC_CALL})
-                chk_rd(m, exp);
+            if (m.proto inside {SMB_READ_BYTE, SMB_READ_WORD, SMB_PROC_CALL, SMB_BLOCK_READ, SMB_BLOCK_PROC_CALL}) begin
+                if (m.complete) chk_rd(m, exp);
+                else            chk_prefix(m, exp);
+            end
             // writes: only complete messages
             if (m.complete && !m.pec_present || m.complete && m.pec_ok) begin
                 case (m.proto)
@@ -144,7 +164,7 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d messages checked: %0d bytes read, %0d writes carried out, %0d expected NACKs, %0d errors", n_msg, n_rd_bytes, n_commit, n_nack_exp, n_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d messages checked: %0d bytes read, %0d bytes past a PEC, %0d writes carried out, %0d expected NACKs, %0d errors", n_msg, n_rd_bytes, n_excess, n_commit, n_nack_exp, n_err), UVM_LOW)
         if (n_msg == 0) `uvm_error(get_name(), "no SMBus messages observed")
     endfunction
 endclass : scb

@@ -19,6 +19,7 @@ package test_pkg;
     `include "i2c_stretch_test.sv"
     `include "i2c_gencall_test.sv"
     `include "i2c_abort_test.sv"
+    `include "i2c_sel10_test.sv"
 endpackage
 
 `endif

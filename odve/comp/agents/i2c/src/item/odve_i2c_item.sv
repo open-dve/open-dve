@@ -1,7 +1,9 @@
 // One I2C transfer from START to STOP, as the master driver executes it and
-// as the monitor reconstructs it from the pins. No `rand`/constraints
-// (comp/agents/README.md): user_randomize() draws from an odve_rand stream,
-// reached through `odve_rand(item).
+// as the monitor reconstructs it from the pins. The flat fields describe the
+// transfer as WRITE / READ / WRITE_READ; segs[] keeps every segment with the
+// acknowledge of each address byte (monitor always, master for I2C_RAW).
+// No `rand`/constraints (comp/agents/README.md): user_randomize() draws
+// from an odve_rand stream, reached through `odve_rand(item).
 class odve_i2c_item extends uvm_sequence_item;
     `uvm_object_utils(odve_i2c_item)
 
@@ -20,8 +22,12 @@ class odve_i2c_item extends uvm_sequence_item;
     int          tmo_byte   = -1;       // after this byte's acknowledge, hold SCL low ...
     int unsigned tmo_cycles = 0;        //   ... this many clk cycles, then STOP (SMBus tTIMEOUT)
 
+    odve_i2c_seg segs[$];               // I2C_RAW: the segments to run; monitor: every segment seen
+
     // ---- response / observation --------------------------------------------
-    bit          addr_ack = 0;          // every address byte acknowledged
+    bit          addr_ack = 0;          // every address byte acknowledged (= AND of aack)
+    bit          aack[$];               // acknowledge of each address byte, in bus order over all
+                                        // segments: 7-bit A; 10-bit write A1 A2; Sr + header R: A3
     bit          wack[$];               // acknowledge of each written byte (wdata order; may be shorter than wdata)
     bit          wr_nack  = 0;          // a written byte was NACKed (the transfer then ended)
     bit [7:0]    rdata[$];              // bytes read
@@ -94,6 +100,18 @@ class odve_i2c_item extends uvm_sequence_item;
             s = {s, " w:"};
             foreach (wdata[i]) s = {s, $sformatf(" %02h%s", wdata[i], (i < wack.size() && !wack[i]) ? "(N)" : "")};
         end
+        if (kind == I2C_RAW) begin
+            s = "RAW";
+            foreach (segs[i]) s = {s, (i != 0) ? " Sr " : " S ", segs[i].convert2string()};
+            s = {s, " P"};
+            if (aborted) s = {s, " ABORTED"};
+            return s;
+        end
+        if (aack.size() > 1) begin
+            s = {s, " ("};
+            foreach (aack[i]) s = {s, aack[i] ? "A" : "N"};
+            s = {s, ")"};
+        end
         if (rdata.size() > 0) begin
             s = {s, " r:"};
             foreach (rdata[i]) s = {s, $sformatf(" %02h", rdata[i])};
@@ -111,7 +129,9 @@ class odve_i2c_item extends uvm_sequence_item;
         kind = o.kind; addr = o.addr; addr10 = o.addr10; wdata = o.wdata; nrd = o.nrd;
         rd_count_hdr = o.rd_count_hdr; rd_extra = o.rd_extra;
         abort_byte = o.abort_byte; abort_bit = o.abort_bit; tmo_byte = o.tmo_byte; tmo_cycles = o.tmo_cycles;
-        addr_ack = o.addr_ack; wack = o.wack; wr_nack = o.wr_nack; rdata = o.rdata; mack_last = o.mack_last;
+        segs.delete();
+        foreach (o.segs[i]) segs.push_back(o.segs[i].clone());
+        addr_ack = o.addr_ack; aack = o.aack; wack = o.wack; wr_nack = o.wr_nack; rdata = o.rdata; mack_last = o.mack_last;
         aborted = o.aborted; stretched = o.stretched; max_scl_low = o.max_scl_low; is_gc = o.is_gc;
     endfunction
 endclass

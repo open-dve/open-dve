@@ -27,7 +27,9 @@ class i2c_abort_test extends base_test;
         for (int b = 1; b <= 7; b++) begin
             it = mk(I2C_WRITE, 10'(TGT_ADDR7), rng.chance(50));
             if (it.addr10) it.addr = TGT_ADDR10;
-            it.wdata = '{8'(b), 8'(rng.u16()), 8'(rng.u16()), 8'(rng.u16())};
+            it.wdata.delete();
+            it.wdata.push_back(8'(b));
+            repeat (3) it.wdata.push_back(8'(rng.u16()));   // one draw per statement (rand/README rule 4)
             it.abort_byte = it.addr10 ? 4 : 3;      // the third written byte (wdata[2])
             it.abort_bit  = b;
             xfer(it);

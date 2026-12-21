@@ -2,7 +2,8 @@
 // drives the s_* pulls one cycle after an SCL edge: recognises START /
 // repeated START / STOP, its 7-bit address (cfg.addr7), its 10-bit address
 // (cfg.addr10: header 11110xx + low byte, and after Sr the header with R
-// when it was addressed before - UM10204 3.1.11), the general call
+// while it is still selected - UM10204 3.1.11: the selection ends at STOP
+// and when an Sr is followed by any other address byte), the general call
 // (cfg.gc_en) and any extra address its model claims; acknowledges, receives
 // and transmits bytes, and stretches SCL after an acknowledge when told to.
 // Optionally it releases the bus and resets after SCL has been low for
@@ -108,6 +109,9 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
         if (first) begin
             first = 0;
             addressed = 0;
+            // the 10-bit selection survives an Sr only into its own read header
+            if (!(b[7:3] == 5'b11110 && b[0] && cfg.en_addr10 && b[2:1] == cfg.addr10[9:8] && restart))
+                matched10 = 0;
             if (b[7:3] == 5'b11110) begin
                 if (cfg.en_addr10 && b[2:1] == cfg.addr10[9:8]) begin
                     if (!b[0]) begin
@@ -115,6 +119,7 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
                         a10_hdr = 1;
                     end else if (matched10 && restart) begin
                         ev_addr(cfg.addr10, 1, 1, 0);
+                        matched10 = ack_q;
                     end
                 end
             end else if (b == 8'h00) begin
@@ -188,6 +193,7 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
                 if (busy && in_xfer && ((st == S_RX && inbyte) || (st == S_TX && bitcnt != 0))) ev_stop(1, 0);
                 release_all();
                 restart = busy;
+                if (!busy) matched10 = 0;
                 busy  = 1;
                 first = 1;
                 a10_hdr = 0;

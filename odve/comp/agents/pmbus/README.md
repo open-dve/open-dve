@@ -45,8 +45,9 @@ command table, model - it derives); the device model extends
   `addr` (40h), `model`, `npages` (2), `vout_exp` (VOUT_MODE exponent used
   for ULINEAR16 until a VOUT_MODE read is seen; -9).
 - Item: `op` (`PMB_WRITE`, `PMB_READ`, `PMB_SEND`), `cmd`, `wdata`, `pec`;
-  injection `force_proto` (another SMBus protocol), `bad_pec`; results
-  `rdata`, `value`, `ack`, `nack_byte`, `pec_ok`; monitor adds `page`,
+  injection `force_proto` (another SMBus protocol), `bad_pec`, `extra_rd`
+  (read on past the PEC); results `rdata`, `value`, `ack`, `nack_byte`,
+  `pec_ok`, `rd_excess`; monitor adds `page`,
   `alert`, `raw_wr`/`raw_rd`.
 - Monitor error id `PMB_PROTO`; the SMBus checks (`SMB_PEC`, `SMB_TIMEOUT`,
   `SMB_SEXT`) and the I2C checks run underneath.
@@ -67,8 +68,8 @@ make aclean all run TESTNAME=pmbus_rand_test [VERILATOR=1]
 | --- | --- | --- |
 | `pmbus_basic_test` | identification, OPERATION/ON_OFF_CONFIG, VOUT_COMMAND/READ_VOUT/READ_IOUT values, STATUS, both pages, with/without PEC, format helpers | 002-010, 017 |
 | `pmbus_page_test` | per-page state, invalid PAGE values | 004, 010, 013, 015 |
-| `pmbus_fault_test` | unsupported codes, read-only writes, invalid data, too many bytes, reading past PEC, read at START, STATUS_CML clearing, ARA, CLEAR_FAULTS | 001, 007, 011, 013-016 |
-| `pmbus_pec_test` | all commands with PEC, wrong PEC on every writable command | 012, 015, 017 |
+| `pmbus_fault_test` | unsupported codes, read-only writes, invalid data (register read back unchanged after each), too many bytes, reading 1/3/255/256/257/512 bytes past the PEC (every byte FFh), read at START, STATUS_CML clearing, ARA, CLEAR_FAULTS | 001, 007, 011, 013-016 |
+| `pmbus_pec_test` | all commands with PEC, wrong PEC on every writable command (register unchanged), wrong-PEC CLEAR_FAULTS keeps earlier faults | 012, 015, 017 |
 | `pmbus_rand_test` | 40 random commands, both pages, 5 % invalid | 001, 004, 008, 011, 013 |
 
 `submit.list`: all five on the DUT, `basic/fault/rand` with `mem`,

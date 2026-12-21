@@ -8,8 +8,12 @@
 //     taken as PEC (NACK + bit 5 when wrong); any further byte NACKed (bit 6)
 //   * complete, error-free writes take effect; invalid data (PAGE, OPERATION,
 //     ON_OFF_CONFIG, VOUT_MODE) -> bit 6, nothing changes
-//   * reads: every data byte against the model; reading past the PEC -> bit 1;
-//     a read of a send-only code -> bit 7; a message starting with a read -> FFh, bit 1
+//   * reads: every data byte against the model, the PEC byte after them
+//     against the CRC of the message, and every byte past the PEC = FFh
+//     however long the host goes on (10.8.6) -> bit 1; the same FFh check
+//     after the ARA answer and after the FFh of a message starting with a
+//     read; a read of a send-only code -> bit 7; a message starting with a
+//     read -> FFh, bit 1
 //   * any CML bit asserts SMBALERT#; CLEAR_FAULTS and the ARA read release it
 //   * SMBALERT# is compared at the end of every message
 `uvm_analysis_imp_decl(_pmbus)
@@ -94,6 +98,18 @@ class scb extends uvm_component;
         endcase
     endfunction
 
+    // every byte from index `from` of the read part must be FFh
+    function void chk_ff(odve_pmbus_item p, int from, string what);
+        int unsigned nbad = 0;
+        for (int i = from; i < p.raw_rd.size(); i++) begin
+            if (p.raw_rd[i] !== 8'hFF) begin
+                if (nbad < 4) err(p, $sformatf("%s: read byte %0d = 0x%02h, expected FFh", what, i, p.raw_rd[i]));
+                nbad++;
+            end
+        end
+        if (nbad > 4) err(p, $sformatf("%s: %0d bytes were not FFh", what, nbad));
+    endfunction
+
     function void write_pmbus(odve_pmbus_item p);
         bit [7:0] c, crc, msg[$], d[$];
         int exp_nack, ndat;
@@ -106,6 +122,7 @@ class scb extends uvm_component;
             if (p.ack != alert) err(p, $sformatf("ARA %s while SMBALERT# is %s", p.ack ? "ACKed" : "NACKed", alert ? "expected" : "not expected"));
             if (p.ack && (p.raw_rd.size() == 0 || p.raw_rd[0] != {DEV_ADDR, 1'b0})) err(p, "ARA did not return the device address");
             if (p.raw_rd.size() > 2) fault(1);
+            chk_ff(p, 2, "past the ARA answer and its PEC");
             if (p.ack && p.raw_rd.size() >= 1) alert = 0;
             if (cml != 8'h00 && p.raw_rd.size() > 2) alert = 1;
             return;
@@ -122,6 +139,7 @@ class scb extends uvm_component;
         // message starting with a read (Part II 10.9.1)
         if (p.proto inside {SMB_RECV_BYTE, SMB_QUICK_R}) begin
             if (p.raw_rd.size() > 0 && p.raw_rd[0] != 8'hFF) err(p, $sformatf("read at START answered 0x%02h, expected FFh", p.raw_rd[0]));
+            chk_ff(p, 2, "past the read at START and its PEC");
             fault(1);
             alert = 1;
             return;
@@ -167,7 +185,14 @@ class scb extends uvm_component;
                     n_rd++;
                     for (int i = 0; i < ndat && i < p.raw_rd.size(); i++)
                         if (p.raw_rd[i] !== v[8*i +: 8]) err(p, $sformatf("read byte %0d = 0x%02h, expected 0x%02h", i, p.raw_rd[i], v[8*i +: 8]));
-                    if (p.raw_rd.size() > ndat + 1) fault(1);     // past the PEC (10.8.6)
+                    if (p.raw_rd.size() > ndat) begin             // the device's PEC follows the data
+                        msg.push_back({DEV_ADDR, 1'b1});
+                        for (int i = 0; i < ndat; i++) msg.push_back(p.raw_rd[i]);
+                        crc = odve_smbus_pec(msg);
+                        if (p.raw_rd[ndat] !== crc) err(p, $sformatf("PEC byte 0x%02h, expected 0x%02h", p.raw_rd[ndat], crc));
+                    end
+                    if (p.raw_rd.size() > ndat + 1) fault(1);     // past the PEC (10.8.6) ...
+                    chk_ff(p, ndat + 1, "past the PEC");          // ... answered with FFh only
                 end
             end
         end

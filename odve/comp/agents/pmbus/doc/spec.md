@@ -90,7 +90,7 @@ unsupported data, 5 PEC failed, 1 other communication fault.
 | Too few bits, START/STOP in a byte (10.8.2/3) | flush, CML + bit 1, notify |
 | Host sends too few bytes (10.8.4) | preferably no error |
 | Host sends too many bytes (10.8.5) | NACK the extra bytes, flush, CML + bit 6, notify |
-| Reading too many bytes (10.8.6) | send FFh, CML + bit 1, notify |
+| Reading too many bytes (10.8.6) | send FFh "as long as the host keeps clocking and acknowledging" (any length - the engine's counters saturate), CML + bit 1, notify |
 | Read bit set at the start (10.9.1) | ACK the address, send FFh, CML + bit 1, notify |
 | Unsupported command (10.9.2) | NACK the code and data, flush, CML + bit 7, notify |
 | Invalid or unsupported data (10.9.3) | NACK the data if possible, flush, CML + bit 6, notify |

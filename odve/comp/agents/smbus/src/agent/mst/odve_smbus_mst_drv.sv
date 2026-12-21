@@ -3,7 +3,8 @@
 // on writes (computed over every byte from the address, 6.4), one more byte
 // read for the PEC on reads - and runs it on the i2c agent's sequencer
 // (layering; i2c_sqr is set by the agent). Results go back into the item:
-// addr_ack, ack, nack_byte, rdata, count, pec_present/pec_rx/pec_ok.
+// addr_ack, ack, nack_byte, rdata, count, pec_present/pec_rx/pec_ok, and
+// with extra_rd (an over-read) the bytes past the PEC in rd_excess.
 class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
     `uvm_component_utils(odve_smbus_mst_drv)
 
@@ -74,6 +75,12 @@ class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
             if (m.bad_pec) pec = pec ^ 8'h5A;
             t.wdata.push_back(pec);
         end
+        // an over-read: the PEC (always sent by the device after the
+        // response) and extra bytes beyond it, every one ACKed but the last
+        if (m.extra_rd != 0 && t.kind != I2C_WRITE) begin
+            if (t.rd_count_hdr) t.rd_extra += m.extra_rd;
+            else                t.nrd      += m.extra_rd;
+        end
         t.tmo_byte   = m.tmo_byte;
         t.tmo_cycles = m.tmo_cycles;
         t.abort_byte = m.abort_byte;
@@ -88,6 +95,7 @@ class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
         m.ack       = t.addr_ack && !t.wr_nack;
         m.nack_byte = !t.addr_ack ? 0 : t.wr_nack ? t.wack.size() : -1;
         m.rdata.delete();
+        m.rd_excess.delete();
         m.pec_present = 0;
         m.pec_ok = 1;
         if (t.kind == I2C_WRITE) begin
@@ -107,14 +115,15 @@ class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
             n = 1 + m.count;
             for (int i = 1; i < n && i < t.rdata.size(); i++) m.rdata.push_back(t.rdata[i]);
         end else begin
-            n = t.nrd - (m.pec ? 1 : 0);
+            n = t.nrd - (m.pec ? 1 : 0) - m.extra_rd;
             for (int i = 0; i < n && i < t.rdata.size(); i++) m.rdata.push_back(t.rdata[i]);
         end
-        if (m.pec && t.rdata.size() == n + 1) begin
+        if ((m.pec || m.extra_rd != 0) && t.rdata.size() >= n + 1) begin
             for (int i = 0; i < n; i++) msg.push_back(t.rdata[i]);
             m.pec_present = 1;
             m.pec_rx = t.rdata[n];
             m.pec_ok = odve_smbus_pec(msg) == m.pec_rx;
+            for (int i = n + 1; i < t.rdata.size(); i++) m.rd_excess.push_back(t.rdata[i]);
         end
     endfunction
 

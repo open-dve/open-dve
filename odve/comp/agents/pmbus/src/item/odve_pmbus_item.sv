@@ -14,12 +14,14 @@ class odve_pmbus_item extends uvm_sequence_item;
     // error injection: another SMBus protocol than the command's (SMB_UNKNOWN = the command's own), a wrong PEC
     odve_smbus_proto_e force_proto = SMB_UNKNOWN;
     bit                bad_pec = 0;
+    int unsigned       extra_rd = 0;         // reads: bytes read past the message (odve_smbus_item.extra_rd)
 
     // ---- response / observation --------------------------------------------
     bit [7:0]          rdata[$];             // PMB_READ: the data bytes
     bit                ack     = 0;
     int                nack_byte = -1;
     bit                pec_present = 0, pec_ok = 1;
+    bit [7:0]          rd_excess[$];         // bytes read after the PEC (must be FFh, 10.8.6)
     bit                complete = 0;
     int                page    = 0;          // monitor: the PAGE in effect
     real               value   = 0.0;        // monitor/host: the decoded value (LINEAR11 / ULINEAR16)
@@ -71,8 +73,17 @@ class odve_pmbus_item extends uvm_sequence_item;
         if (op != PMB_WRITE) return;
         case (cmd)
             PMB_PAGE:          wdata.push_back(rng.chance(90) ? 8'(rng.urand(0, 1)) : 8'(rng.urand(2, 255)));
-            PMB_OPERATION:     wdata.push_back(rng.chance(90) ? {rng.chance(50) ? 1'b1 : 1'b0, rng.chance(50) ? 1'b1 : 1'b0, 6'b00_10_00}
-                                                              : 8'(rng.u16()));
+            PMB_OPERATION: begin
+                // one draw per statement (rand/README rule 4): on/off, margin bit, or any value
+                bit on, mrg;
+                if (rng.chance(90)) begin
+                    on  = rng.chance(50);
+                    mrg = rng.chance(50);
+                    wdata.push_back({on, mrg, 6'b00_10_00});
+                end else begin
+                    wdata.push_back(8'(rng.u16()));
+                end
+            end
             PMB_ON_OFF_CONFIG: wdata.push_back(rng.chance(90) ? {3'b000, 5'(rng.u16())} : 8'(rng.u16()));
             PMB_STATUS_CML:    wdata.push_back(8'(rng.u16()));
             default: begin

@@ -49,6 +49,7 @@ class odve_pmbus_mon extends uvm_monitor;
         p.pec   = m.pec_present;
         p.pec_present = m.pec_present;
         p.pec_ok = m.pec_ok;
+        p.rd_excess = m.rd_excess;
         p.ack   = m.ack;
         p.nack_byte = m.nack_byte;
         p.complete = m.complete;
