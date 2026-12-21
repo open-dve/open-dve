@@ -75,14 +75,15 @@ In `vrf/tb/top.sv` `+uart_slave=dut|mem|seq` selects which source drives
 | Condition | Definition (R1 LSR) | Modelled |
 |---|---|---|
 | Parity error (PE, LSR bit 2) | received parity bit does not match the selected parity | monitor flag `pe`, DUT `st_pe`; injected by `item.bad_parity` |
-| Framing error (FE, LSR bit 3) | the first stop bit is sampled as space | monitor `fe`, DUT `st_fe`; injected by `item.bad_stop` |
-| Break (BI, LSR bit 4) | input held at space "for longer than a full word transmission time (start + data + parity + stop)"; only one zero character is loaded; the next character is accepted after the line returns to mark and a valid start bit follows | detected when start, data, parity and stop bit are all space (`brk`, `st_bi`; `pe`/`fe` not reported with it); the receiver then waits for mark. Injected by `kind = BREAK` (14..24 bit times) |
+| Framing error (FE, LSR bit 3) | the first stop bit is sampled as space | a first stop bit at space is a provisional framing error; it becomes `fe` / `st_fe` (reported when the line returns to mark) unless it turns into a break; injected by `item.bad_stop` (also with data 0x00: the space then lasts at most one word) |
+| Break (BI, LSR bit 4) | input held at space "for longer than a full word transmission time (that is, the total time of Start bit + data bits + Parity + Stop bits)"; only one zero character is loaded; the next character is accepted after the line returns to mark and a valid start bit follows | measured as the continuous spacing interval (DUT: consecutive 16x ticks at space, monitor/slave: consecutive clocks; any mark sample restarts it), independent of the decoded character; a break is reported once, the moment the interval exceeds the word (word = 16 x (1 + data bits + parity) + 16/24/32 ticks for 1/1.5/2 stop bits), with `pe`/`fe` = 0; the receiver then waits for mark. A space of exactly one word is a framing error. The DUT measures in ticks (1/16 bit), so receivers agree for intervals that are whole ticks. Injected by `kind = BREAK` (14..24 bit times, or shaped with `brk_seg`) |
 | Overrun (OE, LSR bit 1) | FIFO mode: the FIFO is full and the next character has been completely received; "the character in the shift register is overwritten, but it is not transferred to the FIFO" | DUT (8-entry FIFO): `st_oe`, character lost. Slave agent: counted (`n_oe`), character lost |
 | False start bit | a space shorter than half a bit (R1 feature list) | ignored by DUT, slave and monitor (monitor counts `n_glitch`); injected by `kind = GLITCH` (1..bit_clks/4 clocks) |
 
 Resynchronisation after a framing error: R1 says the 16550 "assumes that the
 framing error was due to the next start bit, so it samples this start bit
-twice". **Not modelled**: the DUT, the slave agent and the monitor all wait
+twice". **Not modelled** (a framing error is only final once the line is back
+at mark, see the break row above): the DUT, the slave agent and the monitor all wait
 for the line to return to mark before looking for the next start bit. The
 error-injection items therefore always leave at least one bit of mark after a
 bad stop bit (`idle_bits >= 1`).

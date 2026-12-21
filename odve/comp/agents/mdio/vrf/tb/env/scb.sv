@@ -1,8 +1,9 @@
 // Reference model of every PHY on the bus (odve_mdio_phy_model with the
 // addresses cc reports): for each frame the monitor sees it predicts whether
 // a PHY answers (reads) or acts on it (write-type frames), checks that a read
-// was answered or not as predicted, the data of an answered read, and that
-// an unanswered read returns the pull-up (FFFF).
+// was answered or not as predicted, the read TA seen on the line (10
+// answered / 11 not), the data of an answered read, and that an unanswered
+// read returns the pull-up (FFFF).
 `uvm_analysis_imp_decl(_mdio)
 
 class scb extends uvm_component;
@@ -31,6 +32,10 @@ class scb extends uvm_component;
         n_kind[int'(tr.kind)]++;
         if (tr.is_read()) begin
             n_rd++;
+            // the TA the monitor observed: Z (pull-up 1) then the PHY's 0, or
+            // 11 when nobody answers (REQ-MDIO-005, -011, -022)
+            if (tr.ta !== {1'b1, !hit})
+                `uvm_error(get_name(), $sformatf("%s: read TA=%02b observed, %02b expected", tr.convert2string(), tr.ta, {1'b1, !hit}))
             if (tr.resp != hit) begin
                 `uvm_error(get_name(), $sformatf("%s: %s expected", tr.convert2string(), hit ? "an answer" : "no answer"))
             end else if (hit) begin

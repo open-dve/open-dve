@@ -14,14 +14,21 @@
 // Receiver: rxd synchronised by two flops, sampled on the 16x tick. A
 // start bit is a space seen in idle and still space 8 ticks later (else a
 // false start, ignored); then one sample per 16 ticks (bit middles); only
-// the first stop bit is checked. Per character, on the stop-bit sample:
-//   bi: data, parity and stop bit all space (pe = fe = 0)
-//   fe: stop bit space (not a break); pe: wrong parity
-//   either, or a good character arriving at a full FIFO (oe, character lost):
-//   one-clock pulse on st_valid with the flags on st_oe/st_pe/st_fe/st_bi.
-// Errored characters are not stored (and so not echoed). After a stop bit
-// sampled as space the receiver waits for mark before looking for the next
-// start bit.
+// the first stop bit is checked. Classification (PC16550D LSR bits 1-4):
+//   pe: wrong parity
+//   stop bit sampled as mark: a character - stored, or with pe reported,
+//       or, good but the FIFO full, lost and reported as oe; at the
+//       stop-bit sample
+//   stop bit sampled as space: a provisional framing error (R_HOLD), decided
+//       by what the line does next:
+//     bi: rxd held at space continuously for longer than a full word (start
+//         + data + parity + stop bits; a free-running counter of consecutive
+//         space ticks, reset by any mark tick) - reported (pe = fe = 0) the
+//         tick the count exceeds the word, once; the receiver then waits
+//         for mark
+//     fe: rxd back at mark first - reported (with pe) at that tick
+//   each report: one-clock pulse on st_valid with st_oe/st_pe/st_fe/st_bi.
+// Errored characters are not stored (and so not echoed).
 module dut #(
     parameter int unsigned DEPTH = 8
 ) (
@@ -115,18 +122,27 @@ module dut #(
     end
 
     // ------------------------------------------------------------ receiver
-    typedef enum logic [2:0] { R_IDLE, R_START, R_DATA, R_PAR, R_STOP, R_MARK } rstate_e;
+    typedef enum logic [2:0] { R_IDLE, R_START, R_DATA, R_PAR, R_STOP, R_HOLD, R_MARK } rstate_e;
     rstate_e    rstate;
     logic [3:0] rcnt;
     logic [2:0] rbit;
     logic [7:0] rsh;
     logic       rpar;
     logic [7:0] rdat;
-    logic       r_pe, r_bi, r_fe;
+    logic       r_pe, rpe_l;
     assign rdat = rsh & mask;
-    assign r_bi = !rx_s2 && (rdat == 8'h00) && (!lcr[3] || !rpar);
-    assign r_fe = !rx_s2 && !r_bi;
-    assign r_pe = !r_bi && lcr[3] && (rpar != par_bit(rdat, mask, lcr));
+    assign r_pe = lcr[3] && (rpar != par_bit(rdat, mask, lcr));
+
+    // Spacing interval: consecutive 16x ticks with rxd at space (saturating),
+    // and a full word in ticks: 16 * (start + data + parity) + stop.
+    logic [7:0] spc, wticks;
+    logic       brk_tick;
+    assign wticks   = 8'(16 * (32'd1 + 32'(nbits) + 32'(lcr[3]))) + {2'b00, stop_ticks};
+    assign brk_tick = tick && !rx_s2 && (spc == wticks);   // this tick makes the space longer than a word
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)    spc <= '0;
+        else if (tick) spc <= rx_s2 ? 8'd0 : (spc == 8'hFF) ? spc : spc + 8'd1;
+    end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -135,6 +151,7 @@ module dut #(
             rbit      <= '0;
             rsh       <= '0;
             rpar      <= 1'b0;
+            rpe_l     <= 1'b0;
             push      <= 1'b0;
             push_data <= '0;
             st_valid  <= 1'b0;
@@ -188,23 +205,37 @@ module dut #(
                     if (tick) begin
                         rcnt <= rcnt + 4'd1;
                         if (rcnt == 4'd15) begin
-                            if (r_bi || r_fe || r_pe) begin
-                                st_valid <= 1'b1;
-                                st_bi    <= r_bi;
-                                st_fe    <= r_fe;
-                                st_pe    <= r_pe;
-                            end else if (count == LW'(DEPTH)) begin
-                                st_valid <= 1'b1;
-                                st_oe    <= 1'b1;
+                            if (!rx_s2) begin
+                                rpe_l  <= r_pe;                 // framing error or break: decided in R_HOLD
+                                rstate <= R_HOLD;
                             end else begin
-                                push      <= 1'b1;
-                                push_data <= rdat;
+                                if (r_pe) begin
+                                    st_valid <= 1'b1;
+                                    st_pe    <= 1'b1;
+                                end else if (count == LW'(DEPTH)) begin
+                                    st_valid <= 1'b1;
+                                    st_oe    <= 1'b1;
+                                end else begin
+                                    push      <= 1'b1;
+                                    push_data <= rdat;
+                                end
+                                rstate <= R_IDLE;
                             end
-                            rstate <= rx_s2 ? R_IDLE : R_MARK;
                         end
                     end
+                R_HOLD:
+                    if (brk_tick) begin
+                        st_valid <= 1'b1;
+                        st_bi    <= 1'b1;
+                        rstate   <= R_MARK;
+                    end else if (tick && rx_s2) begin
+                        st_valid <= 1'b1;
+                        st_fe    <= 1'b1;
+                        st_pe    <= rpe_l;
+                        rstate   <= R_IDLE;
+                    end
                 R_MARK:
-                    if (rx_s2) rstate <= R_IDLE;
+                    if (tick && rx_s2) rstate <= R_IDLE;
                 default:
                     rstate <= R_IDLE;
             endcase

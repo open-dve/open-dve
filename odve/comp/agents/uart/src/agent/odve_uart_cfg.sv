@@ -47,6 +47,12 @@ class odve_uart_cfg extends uvm_object;
         endcase
     endfunction
 
+    // a full word: start + data + parity + stop bits, at bc clocks per bit -
+    // a space held longer than this is a break (PC16550D LSR bit 4)
+    function int unsigned word_clks(int unsigned bc);
+        return (1 + data_bits + ((parity != ODVE_UART_PAR_NONE) ? 1 : 0)) * bc + stop_clks(bc);
+    endfunction
+
     function void copy_format(odve_uart_cfg from);
         data_bits = from.data_bits;
         parity    = from.parity;

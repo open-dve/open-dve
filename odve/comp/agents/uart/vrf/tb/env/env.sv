@@ -46,6 +46,7 @@ class env extends uvm_env;
         scb_o.cfg          = cfg;
         scb_o.vtb          = vtb;
         scb_o.check_status = !cc_o.slave_is_agent();
+        scb_o.fifo_depth   = cc_o.slave_is_agent() ? cfg_s.fifo_depth : 8;   // top.sv: dut #(.DEPTH(8))
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);

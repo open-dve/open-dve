@@ -11,6 +11,7 @@
 //   4..31  RW storage, reset 0
 // Clause 45, per port address in prtads, MMDs 1 (PMA/PMD) and 3 (PCS):
 //   address register: set by an address frame, +1 after a post-read-increment read
+//                     (saturates: 65535 stays 65535, IEEE 802.3 45.3)
 //   0      control      RW, reset 0
 //   1      status       RO  ODVE_MDIO_MMD_STAT
 //   2, 3   device ID    RO  id1, id2
@@ -109,7 +110,8 @@ class odve_mdio_phy_model extends uvm_object;
             ODVE_MDIO_C45_RD, ODVE_MDIO_C45_RINC: begin
                 a = addr_of(tr.phyad, tr.regad);
                 d = c45_rd(tr.phyad, tr.regad, a);
-                if (tr.kind == ODVE_MDIO_C45_RINC) c45a[{tr.phyad, tr.regad}] = a + 16'd1;
+                // IEEE 802.3 45.3: no increment when the address register holds 65535
+                if (tr.kind == ODVE_MDIO_C45_RINC && a != 16'hFFFF) c45a[{tr.phyad, tr.regad}] = a + 16'd1;
             end
             default: ;
         endcase

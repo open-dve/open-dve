@@ -9,6 +9,9 @@ uart_baud         : TESTNAME=baud_test
 uart_baud_mem     : TESTNAME=baud_test    RUN_OPTS+=+uart_slave=mem
 uart_err          : TESTNAME=err_test
 uart_err_mem      : TESTNAME=err_test     RUN_OPTS+=+uart_slave=mem
+uart_break        : TESTNAME=break_test
+uart_break_mem    : TESTNAME=break_test RUN_OPTS+=+uart_slave=mem
+uart_break_seq    : TESTNAME=break_test RUN_OPTS+=+uart_slave=seq
 uart_overrun      : TESTNAME=overrun_test
 uart_flow         : TESTNAME=flow_test
 uart_flow_mem     : TESTNAME=flow_test    RUN_OPTS+=+uart_slave=mem

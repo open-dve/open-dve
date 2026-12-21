@@ -20,6 +20,8 @@ class odve_uart_item extends uvm_sequence_item;
     bit                bad_parity  = 0;     // inject: send the wrong parity bit
     bit                bad_stop    = 0;     // inject: first stop bit sent as space (framing error)
     int unsigned       brk_bits    = 0;     // BREAK: line held at space this many bit times
+    int unsigned       brk_seg[];           // BREAK, if not empty instead of brk_bits: clocks of space,
+                                            // mark, space, ... alternating (starts and ends with space)
     int unsigned       glitch_clks = 0;     // GLITCH: a space pulse this many clocks long (false start bit)
 
     // format of the observed frame (monitor)
@@ -30,10 +32,13 @@ class odve_uart_item extends uvm_sequence_item;
     // observation (monitor)
     odve_uart_dir_e    dir         = ODVE_UART_TX;
     bit                pe          = 0;     // parity error
-    bit                fe          = 0;     // framing error: first stop bit was space
-    bit                brk         = 0;     // break: start, data, parity and stop all space
+    bit                fe          = 0;     // framing error: first stop bit was space, not a break
+    bit                brk         = 0;     // break: space held continuously longer than a full word
     int unsigned       gap_bits    = 0;     // whole bit times of mark since the previous frame ended
-    time               t_end       = 0;     // time of the first stop bit's sample point
+    time               t_start     = 0;     // time of the start bit's falling edge
+    time               t_end       = 0;     // time of the classification: the first stop bit's sample
+                                            // point; for fe the return to mark, for brk the moment the
+                                            // space exceeded a full word
 
     // knobs of user_randomize()
     odve_rand          rng;
@@ -62,11 +67,7 @@ class odve_uart_item extends uvm_sequence_item;
             if (e == 0 && parity == ODVE_UART_PAR_NONE) e = 1;   // no parity bit to corrupt
             case (e)
                 0: bad_parity = 1;
-                1: begin
-                       bad_stop = 1;
-                       // an all-space character with a bad stop bit is a break, not a framing error
-                       if (data == 0) data = 1;
-                   end
+                1: bad_stop = 1;     // also with data 0: a framing error (the space is at most one word)
                 2: begin
                        kind     = ODVE_UART_BREAK;
                        brk_bits = rng.urand(14, 24);     // longer than the longest frame (12 bits)

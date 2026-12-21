@@ -4,7 +4,10 @@
 //           with cfg.flow_ctrl it first waits for cts_n low (auto-CTS:
 //           checked before each start bit, a character once started is sent
 //           whole)
-//   BREAK   space for brk_bits bit times, then one bit of mark
+//   BREAK   space for brk_bits bit times, then one bit of mark; with
+//           brk_seg set instead: space brk_seg[0] clocks, mark brk_seg[1],
+//           space brk_seg[2], ... then one bit of mark (shaped spacing
+//           intervals around the break threshold, marks inside a long space)
 //   GLITCH  space for glitch_clks clocks (a false start bit), then one bit of mark
 // The receive side of the master is its monitor; rts_n ("I can receive")
 // is driven low after reset and changed by set_rx_ready() from the test.
@@ -56,8 +59,15 @@ class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
                 n_sent++;
             end
             ODVE_UART_BREAK: begin
-                vif.txd <= 1'b0;
-                repeat (it.brk_bits * bc) @(posedge vif.clk);
+                if (it.brk_seg.size() == 0) begin
+                    vif.txd <= 1'b0;
+                    repeat (it.brk_bits * bc) @(posedge vif.clk);
+                end else begin
+                    foreach (it.brk_seg[i]) begin
+                        vif.txd <= (i % 2 == 0) ? 1'b0 : 1'b1;
+                        repeat (it.brk_seg[i]) @(posedge vif.clk);
+                    end
+                end
                 vif.txd <= 1'b1;
                 repeat (bc) @(posedge vif.clk);
             end

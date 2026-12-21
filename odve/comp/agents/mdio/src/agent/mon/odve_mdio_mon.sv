@@ -106,13 +106,15 @@ class odve_mdio_mon extends uvm_monitor;
             if (tr.is_read()) begin
                 // TA[1]: STA released, nobody drives, the line is pulled up
                 get_bit(b);
+                tr.ta[1] = b;
                 if (s_sta_oe || s_phy_oe || !b)
                     err("MDIO_TA", $sformatf("read TA[1] must be Z (sta_oe=%0b phy_oe=%0b mdio=%0b)", s_sta_oe, s_phy_oe, b));
-                // TA[0]: the addressed PHY drives 0, else the pull-up leaves 1
+                // TA[0]: the addressed PHY drives 0, else the pull-up leaves 1.
+                // tr.ta is the TA as seen on the line: 10 answered, 11 not.
                 get_bit(b);
+                tr.ta[0] = b;
                 if (s_sta_oe) err("MDIO_DIR", "STA drives MDIO in a read's TA[0]");
                 tr.resp = !b;
-                tr.ta   = 2'b10;
                 if (!b && !s_phy_oe) err("MDIO_RESP", "TA[0]=0 but no PHY drives");
                 if (b && s_phy_oe)   err("MDIO_RESP", "a PHY drives TA[0] high");
                 for (int i = 15; i >= 0; i--) begin
