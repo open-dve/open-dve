@@ -12,11 +12,16 @@ class read_test extends base_test;
     task read_all(odve_qspi_base_seq s, bit [7:0] cmds[$]);
         bit [7:0] d[$];
         foreach (cmds[i]) begin
+            bit [23:0]   a;
+            int unsigned n;
             s.read(cmds[i], 24'h000000, 1, d);
             s.read(cmds[i], 24'h0000F0, 40, d);               // page 0 -> 1
-            s.read(cmds[i], 24'h000A00 + rng.below(256), rng.urand(1, 64), d);
+            a = 24'h000A00 + rng.below(256);                  // one draw per statement (rand/README rule 4)
+            n = rng.urand(1, 64);
+            s.read(cmds[i], a, n, d);
             s.read(cmds[i], 24'h001FE0, 48, d);               // end of the array -> 0
-            s.read(cmds[i], 24'hFF1F00 + rng.below(256), 8, d);   // address bits above the array ignored
+            a = 24'hFF1F00 + rng.below(256);
+            s.read(cmds[i], a, 8, d);                         // address bits above the array ignored
         end
     endtask
 

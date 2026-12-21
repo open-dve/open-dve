@@ -27,6 +27,12 @@ class odve_qspi_item extends uvm_sequence_item;
     bit          truncated;        // cs_n rose before the data phase (or mid header)
     bit          unknown;          // opcode not valid in this mode
     bit          proto_err;        // the monitor reported a violation in this frame
+    // monitor's timing / ownership view (system clock cycles of the monitor)
+    longint      t_start, t_end;   // cs_n fell / rose
+    longint      t_cmd;            // rising edge that completed the instruction (-1: none)
+    longint      rd_t[$];          // rising edge that sampled the first bits of rdata[i]
+    bit [3:0]    slv_oe;           // flash enables (f_io_oe) seen on each lane during the frame
+    int unsigned slv_z;            // data-out clocks with a lane the flash should drive undriven
 
     // --- reactive slave <-> its sequence (slave driver, SEQ mode)
     odve_qspi_slv_req_e slv_req = ODVE_QSPI_REQ_NONE;

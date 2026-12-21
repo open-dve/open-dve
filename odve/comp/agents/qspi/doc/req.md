@@ -29,12 +29,12 @@ scoreboard).
 | REQ-QSPI-018 | Quad Page Program 32h (1-1-4), needs QE. | DS 8.1.3 | `prog_test`, `err_test` (QE clear); `cp_cmd.qpp` |
 | REQ-QSPI-019 | QPI Page Program 02h (4-4-4). | DS 8.1.4 | `prog_test`, `rand_test` |
 | REQ-QSPI-020 | Sector Erase 20h sets the 4 KiB sector to FFh, needs WEL. | DS 8.2.17 | `prog_test` (both sectors, SPI and QPI, and without WEL), `busy_test` |
-| REQ-QSPI-021 | While BUSY only 05h/35h are taken; any other instruction is ignored and a read leaves the lines undriven. | DS 7.1.1 | `busy_test` (`qspi_busy`, `qspi_busy_seq`): read, program, WRDI during program/erase; `cp_outcome.busy` |
-| REQ-QSPI-022 | BUSY falls at the end of the self-timed operation and WEL is then clear. | DS 7.1.1, 7.1.2 | `busy_test`, every program/erase helper (status poll); `qspi_flash_cg.cp_busy` |
+| REQ-QSPI-021 | While BUSY only 05h/35h are taken; any other instruction is ignored and a read leaves the lines undriven. | DS 7.1.1 | `busy_test` (`qspi_busy`, `qspi_busy_seq`): WRDI, read, program inside tPP and a read inside tSE. Checker: the scoreboard decides "busy" from time (`busy_at(t_cmd)`), not from status, so a flash that takes the command fails the data/WEL model; an ignored read must keep every flash enable off (`tr.slv_oe`, from `f_io_oe` - a flash driving FFh reads the same as released lines) else `QSPI_SCB_DRV`, which `err_test` injects; `cp_outcome.busy` |
+| REQ-QSPI-022 | BUSY falls at the end of the self-timed operation (tPP/tSE/tW, scaled; `cfg.tpp/tse/tw`) and WEL is then clear; the operation ends whether or not status is polled. | DS 7.1.1, 7.1.2, 9.6 | `busy_test`, every program/erase helper. Checker: scoreboard `QSPI_SCB_BUSY` - each status byte is judged against the time since the operation's /CS rise: BUSY = 0 before T - 8 cycles (premature end) or BUSY = 1 after T + 8 (stuck) is an error (`+qspi_busy_early/late=` for an external flash); `busy_test` waits past tPP and tSE without polling and requires the next commands taken, and in `check_phase` that status bytes were judged on both sides and 2 operations ended unpolled. Confirmed against an RTL flash mutated to end BUSY at once and one that never ends it; `qspi_flash_cg.cp_busy` |
 | REQ-QSPI-023 | A page program whose /CS rises mid byte is not executed. | DS 8.2.15 | `err_test` (`QSPI_TRUNC`); `cp_outcome.inexact` |
 | REQ-QSPI-024 | A sector erase with clocks after the address is not executed. | DS 8.2.17 | `err_test` (`QSPI_EXTRA`) |
 | REQ-QSPI-025 | Quad instructions (6Bh, EBh, 32h, 38h) are ignored while QE = 0. | DS 6.1.3, 6.1.4 | `err_test`; `cp_outcome.no_qe` |
-| REQ-QSPI-026 | One driver per io line: contention reported (`QSPI_IO_CONT`); a lane the phase needs undriven is reported (`QSPI_IO_Z`). | DS 8.2.10/8.2.11 ("IO pins should be high-impedance prior to the falling edge of the first data out clock") | every test (none reported); `err_test` injects both |
+| REQ-QSPI-026 | One driver per io line: contention reported (`QSPI_IO_CONT`); a lane the master must drive left undriven, or a read the flash drives only in part, is reported (`QSPI_IO_Z`); the flash enables only a taken read's data lanes (`QSPI_SCB_DRV`) and drives its data clocks (`QSPI_SCB_NODRV`). | DS 8.2.10/8.2.11 ("IO pins should be high-impedance prior to the falling edge of the first data out clock") | every test (none reported); `err_test` injects contention on io1, the master's io0 released for one address clock (`QSPI_IO_Z`) and FFh driven on an ignored read (`QSPI_SCB_DRV`) |
 | REQ-QSPI-027 | /CS lead, trail and deselect times at least the minimum (`QSPI_LEAD`, `QSPI_TRAIL`, `QSPI_IDLE`). | DS 9.6 (tSLCH, tCHSH, tSHSL) | `err_test` injects each |
 | REQ-QSPI-028 | /CS rising inside instruction/address is reported (`QSPI_TRUNC`) and has no effect. | DS 8.2.15/8.2.17 | `err_test` |
 | REQ-QSPI-029 | An opcode not defined in the current mode is reported (`QSPI_UNK`, warning) and ignored. | DS 8.1.2-8.1.4 | `err_test` (ABh, FFh in SPI mode) |
@@ -53,7 +53,7 @@ scoreboard).
 | `prog_test` (`qspi_prog`, `qspi_prog_mem`, `qspi_prog_seq`) | 011, 016-020, 022, 030, 031 |
 | `busy_test` (`qspi_busy`, `qspi_busy_seq`) | 012, 020-022, 031 |
 | `rand_test` (`qspi_rand`, `qspi_rand_mem_m3`) | 001, 003-009, 017-020, 030 |
-| `err_test` (`qspi_err`) | 002, 007, 008, 016, 018, 023-029 |
+| `err_test` (`qspi_err`) | 002, 007, 008, 016, 018, 021, 023-029 |
 | `rand_check.py` | 032 |
 
 32 of 34 requirements are verified; REQ-QSPI-033 and REQ-QSPI-034 are not
