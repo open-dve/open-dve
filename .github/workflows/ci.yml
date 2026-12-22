@@ -48,11 +48,6 @@ jobs:
       - name: rand_check over odve/comp (no $urandom/randomize outside odve_rand)
         run: python odve/script/rand/rand_check.py odve/comp
       - name: requirements traceability (doc/req.md vs submit.list)
-        # Non-blocking until the known mismatches are fixed in the agents'
-        # req.md (spmi REQ-SPMI-042/070, rffe REQ-RFFE-042/050: verified
-        # outside submit, absent from the traceability table). Drop
-        # continue-on-error once req_check passes.
-        continue-on-error: true
         run: python odve/script/req/req_check.py
 
   verilator-apb:

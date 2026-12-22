@@ -115,10 +115,17 @@ coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
 | 041 | | | | | x (_seq) | x (_seq) | x (_seq) | x (_seq) | |
 | 050-054 | | | | | x | x | | x | |
 
-New runs: `spmi_reset`, `spmi_reset_mem`, `spmi_reset_seq` (reset_test) verify
-080-083 and run the checks of 001-008, 021, 024; `spmi_x` (x_test) verifies
-084 (ModelSim) and runs 001-008.
 | 060, 061 | not verified (not modelled) | | | | | | | | |
+
+Requirements verified by runs outside the matrix above, or outside the
+regression runs:
+
+| Requirement | Runs |
+| --- | --- |
+| 080-083 | spmi_reset, spmi_reset_mem, spmi_reset_seq (reset_test; also run the checks of 001-008, 021, 024) |
+| 084 | spmi_x (x_test, ModelSim; skipped on Verilator, 2-state; also runs 001-008) |
+| 042 | no run: `rand_check.py odve/comp/agents/spmi` (exit 0) |
+| 070 | every run under `./regress.py submit -cov` (coverage of `odve_spmi_cg`) |
 
 Summary: 44 requirements. 41 verified (39 by submit runs - REQ-SPMI-084 on
 ModelSim only, Verilator being 2-state - REQ-SPMI-042 by

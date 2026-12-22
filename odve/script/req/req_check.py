@@ -124,15 +124,18 @@ def run_refs(text, prefixes):
     appends to it (jtag_arc, _mem -> jtag_arc_mem) or replaces its last
     segment (i2s_std_w16, _w24 -> i2s_std_w24; uart_flow_mem/_seq ->
     uart_flow_seq) - the docs use both. Skipped: plusarg names
-    (+i2c_slave=...), placeholders (uart_<x>), covergroup-like names."""
+    (+i2c_slave=...), placeholders (uart_<x>), covergroup-like names, file
+    names and paths (vrf/tb/env/mdio_ref.sv)."""
     out, base = [], None
     text = text.replace("`", " ")
     for m in re.finditer(r"[A-Za-z0-9_*]+", text):
         tok = m.group(0)
         before = text[m.start() - 1] if m.start() else " "
         after = text[m.end()] if m.end() < len(text) else " "
+        after2 = text[m.end() + 1] if m.end() + 1 < len(text) else " "
+        is_path = before == "/" or (after == "." and after2.isalnum())   # vrf/tb/env/mdio_ref.sv
         if tok.endswith("_test") or before == "+" or after in "<=" or tok.endswith("_") \
-                or _NOT_RUN.search(tok):
+                or _NOT_RUN.search(tok) or is_path:
             continue
         if tok.startswith("_") and len(tok) > 1:
             if base:

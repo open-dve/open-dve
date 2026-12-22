@@ -37,7 +37,7 @@ slave agent (`uart_<x>_mem`, `uart_<x>_seq`). Coverpoints are in
 
 | Requirement | Runs |
 |---|---|
-| 001, 002, 017 | all 25 |
+| 001, 002, 017 | all 25; the plain 8N1 echo path alone: uart_basic, uart_basic_mem, uart_basic_seq |
 | 003, 004 | uart_format, uart_format_mem |
 | 005 | uart_format, uart_format_mem, uart_b2b, uart_b2b_seq, uart_baud, uart_baud_mem |
 | 006 | not verified |

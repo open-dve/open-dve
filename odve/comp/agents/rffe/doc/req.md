@@ -99,9 +99,15 @@ every sequence; "all" below means all 25 runs.
 | 040 | | | | x (_mem) | | x (_mem) | x (_mem) | | x (_mem) | | x (_mem) |
 | 041 | | | | | x (_seq) | x (_seq) | | x (_seq) | x (_seq) | x (_seq) | |
 
-New runs: `rffe_reset`, `rffe_reset_mem`, `rffe_reset_seq` (reset_test)
-verify 060-063 and run the checks of 001-007, 021; `rffe_x` (x_test)
-verifies 064 (ModelSim) and runs 001-007.
+Requirements verified by runs outside the matrix above, or outside the
+regression runs:
+
+| Requirement | Runs |
+| --- | --- |
+| 060-063 | rffe_reset, rffe_reset_mem, rffe_reset_seq (reset_test; also run the checks of 001-007, 021) |
+| 064 | rffe_x (x_test, ModelSim; skipped on Verilator, 2-state; also runs 001-007) |
+| 042 | no run: `rand_check.py odve/comp/agents/rffe` (exit 0) |
+| 050 | every run under `./regress.py submit -cov` (coverage of `odve_rffe_cg`) |
 
 Summary: 36 requirements. 34 verified (32 by submit runs - REQ-RFFE-064 on
 ModelSim only, Verilator being 2-state - REQ-RFFE-042 by

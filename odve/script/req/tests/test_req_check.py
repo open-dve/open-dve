@@ -123,6 +123,9 @@ class ReqCheckTest(unittest.TestCase):
         refs = rc.run_refs("`jtag_arc`, `_mem`, `_seq`; +jtag_err=oe (`jtag_err_oe`), jtag_cg, `jtag_<x>`", {"jtag"})
         self.assertEqual(refs, [("jtag_arc",), ("jtag_arc_mem", "jtag_mem"), ("jtag_arc_seq", "jtag_seq"),
                                 ("jtag_err_oe",)])
+        # a file name or path is no run; a run at the end of a sentence is
+        self.assertEqual(rc.run_refs("model in `vrf/tb/env/jtag_ref.sv`, jtag_ref.sv; runs jtag_a.", {"jtag"}),
+                         [("jtag_a",)])
         self.assertEqual(rc.req_refs("REQ-SMB-002..009, 012", "SMB"),
                          [("range", 2, 9), ("id", 12, None)])
 

@@ -55,6 +55,6 @@ protocol) is verified by the smbus agent's own requirements (`../smbus/doc/req.m
   is not provided.
 - X/Z: the PMBus monitor samples no pins; the 4-state checks are those of
   the i2c (SMBCLK/SMBDAT) and smbus (SMBALERT#) monitors underneath,
-  verified in those agents (`i2c_xz_test`, `smbus_xz_test`).
+  verified by the X/Z tests of those two agents (their `xz` runs).
 - `force_proto` messages (a command sent with another protocol) bypass the
   host's own PEC check; their response is checked by the scoreboard only.
