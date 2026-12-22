@@ -23,6 +23,7 @@ class odve_uart_item extends uvm_sequence_item;
     int unsigned       brk_seg[];           // BREAK, if not empty instead of brk_bits: clocks of space,
                                             // mark, space, ... alternating (starts and ends with space)
     int unsigned       glitch_clks = 0;     // GLITCH: a space pulse this many clocks long (false start bit)
+    bit                aborted     = 0;     // driver: a reset cut the transmission short (line back at mark)
 
     // format of the observed frame (monitor)
     int unsigned       data_bits   = 8;
@@ -94,8 +95,8 @@ class odve_uart_item extends uvm_sequence_item;
     endfunction
 
     function string convert2string();
-        return $sformatf("%s %s %s data=0x%02h%s%s%s%s%s gap=%0d", dir.name(), kind.name(), fmt2string(), data,
-                         bad_parity ? " INJ_PAR" : "", bad_stop ? " INJ_STOP" : "",
+        return $sformatf("%s %s %s data=0x%02h%s%s%s%s%s%s gap=%0d", dir.name(), kind.name(), fmt2string(), data,
+                         aborted ? " ABORTED(reset)" : "", bad_parity ? " INJ_PAR" : "", bad_stop ? " INJ_STOP" : "",
                          pe ? " PE" : "", fe ? " FE" : "", brk ? $sformatf(" BRK(%0d bits)", brk_bits) : "", gap_bits);
     endfunction
 endclass

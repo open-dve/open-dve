@@ -1,8 +1,9 @@
 // Register model of one or more MDIO PHYs (Clause 22) / ports with MMDs
-// (Clause 45). Used three ways: by the slave driver in MEM mode, by the
-// responding sequence in SEQ mode, and by the testbench scoreboard as the
-// reference model of the RTL PHY in vrf/dut - the same register map as
-// that DUT:
+// (Clause 45) - the behaviour of the agent in slave role: used by the slave
+// driver in MEM mode and by the responding sequence in SEQ mode. The
+// testbench scoreboard does NOT use it: it checks this model, like the RTL
+// PHY, against its own expectation model (vrf/tb/env/mdio_ref.sv). The
+// register map is the one of the RTL PHY in vrf/dut:
 //
 // Clause 22, per PHY address in phyads:
 //   0      control      RW, reset ODVE_MDIO_BMCR_RST
@@ -37,6 +38,13 @@ class odve_mdio_phy_model extends uvm_object;
 
     function new(string name = "odve_mdio_phy_model");
         super.new(name);
+    endfunction
+
+    // every register back to its reset value, every address register to 0
+    function void reset();
+        c22.delete();
+        c45a.delete();
+        c45.delete();
     endfunction
 
     function void configure(odve_mdio_cfg cfg);

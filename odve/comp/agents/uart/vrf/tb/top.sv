@@ -3,15 +3,18 @@ module top;
     import test_pkg::*;
 
     logic clk   = 1'b0;
-    logic rst_n = 1'b0;
+    logic por_n = 1'b0;
+    logic rst_n;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        por_n = 1'b1;
     end
 
     odve_uart_if uart_if (.clk(clk), .rst_n(rst_n));
     uart_tb_if   tb_if   (.clk(clk), .rst_n(rst_n));
+    // reset: power-on, or a test's request in the middle of traffic (reset_test)
+    assign rst_n = por_n & ~tb_if.rst_req;
 
     // tb_if.lcr / div / afe are written by the env (env::apply_format).
 

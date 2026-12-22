@@ -18,6 +18,9 @@ package test_pkg;
     `include "baud_test.sv"
     `include "err_test.sv"
     `include "overrun_test.sv"
+    `include "ovr_edge_test.sv"
+    `include "reset_test.sv"
+    `include "xz_test.sv"
     `include "flow_test.sv"
     `include "break_test.sv"
 endpackage

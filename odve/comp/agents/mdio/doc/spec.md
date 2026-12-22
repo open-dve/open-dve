@@ -108,6 +108,8 @@ PHY o   ======================== +3 clk X=======   RTL PHY: 2-flop sync + edge d
 | PHY drives outside TA[0]+data of a read it answers | contention with the next STA bits | monitor `MDIO_IDLE`, `MDIO_CONT` |
 | MDIO changes too close to the MDC rising edge | sampling error | monitor `MDIO_SETUP`/`MDIO_HOLD` |
 | no PHY at the address / MMD absent | read returns FFFF | scoreboard (expects no answer) |
+| X/Z on MDIO or a driver enable at an MDC rising edge | undefined sample | monitor `MDIO_XZ` (4-state simulators) |
+| bus reset (`rst_n` low) during a frame | the frame is abandoned: PHYs release MDIO and return every register and address register to its reset value; a partial write is not applied | PHY / agent (README "Reset"); monitor discards the partial frame, scoreboard resets its model |
 
 ## 6. Timing parameters the agent models
 

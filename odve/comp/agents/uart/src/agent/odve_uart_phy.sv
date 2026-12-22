@@ -71,14 +71,24 @@ class odve_uart_phy;
     // ticks, so the two agree for space intervals that are a multiple of a
     // tick (cfg.bit_clks / 16 clocks) - the resolution of a 16x receiver.
     static task recv(virtual odve_uart_if vif, odve_uart_dir_e dir, odve_uart_cfg cfg, output odve_uart_item tr, output time t_start);
+        wait_start(vif, dir);
+        recv_char(vif, dir, cfg, tr, t_start);
+    endtask
+
+    // the first clock edge with the line at space after it was at mark
+    static task wait_start(virtual odve_uart_if vif, odve_uart_dir_e dir);
+        while (line(vif, dir) !== 1'b1) @(posedge vif.clk);          // mark
+        while (line(vif, dir) !== 1'b0) @(posedge vif.clk);          // start edge
+    endtask
+
+    // recv() from the start edge on (called at it, the line at space)
+    static task recv_char(virtual odve_uart_if vif, odve_uart_dir_e dir, odve_uart_cfg cfg, output odve_uart_item tr, output time t_start);
         int unsigned bc, wc;
         int unsigned low = 0;
         bit [7:0] d = '0;
         bit p = 1'b0, s;
         tr = odve_uart_item::type_id::create("tr");
         tr.dir = dir;
-        while (line(vif, dir) !== 1'b1) @(posedge vif.clk);          // mark
-        while (line(vif, dir) !== 1'b0) @(posedge vif.clk);          // start edge
         t_start = $time;
         bc  = cfg.bit_clks;            // the format as of the start edge
         wc  = cfg.word_clks(bc);
