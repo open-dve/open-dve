@@ -84,8 +84,9 @@ class odve_mdio_mst_drv_base extends uvm_driver #(odve_mdio_item);
 
     // The sequencer handshake is never interrupted: only drive() is killed
     // by a reset, so get_next_item/item_done always pair up - and only when
-    // the reset comes first (a disabled process can lose a non-blocking
-    // assignment it left pending in this time step, on Verilator).
+    // the reset comes first (if the reset watcher and the drive wake on the
+    // same edge, killing the drive could cut its last line update; which
+    // one runs first is simulator thread order).
     virtual task run_phase(uvm_phase phase);
         bit done;
         release_bus();

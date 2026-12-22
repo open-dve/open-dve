@@ -53,10 +53,11 @@ class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
 
     // The sequencer handshake is never interrupted: only drive_item() is
     // killed by a reset, so get_next_item/item_done always pair up. It is
-    // killed only when the reset comes first: a finished drive_item() may
-    // have left a non-blocking assignment pending in this time step (a bad
-    // stop bit with no stop time left ends on `txd <= 1`), which Verilator
-    // drops when the process that made it is disabled.
+    // killed only when the reset comes first: drive_item() may end in the
+    // same time step the reset watcher wakes (a bad stop bit with no stop
+    // time left ends on `txd <= 1`), and killing it then could cut that last
+    // update - which thread runs first is simulator order, so it showed up
+    // on Verilator only.
     virtual task run_phase(uvm_phase phase);
         bit done;
         wait_out_of_reset();
