@@ -11,6 +11,8 @@ class env extends uvm_env;
     odve_qspi_agent agt_s;     // flash, when +qspi_slave=mem|seq
     odve_qspi_cfg   cfg_s;
     scb             scb_o;
+    // transaction trace of the master monitor (+ODVE_TR_TRACE -> tr_trace.trc_mst.log)
+    odve_tr_trace #(odve_qspi_item) trc;
 
     function new(string name = "env", uvm_component parent = null);
         super.new(name, parent);
@@ -43,10 +45,12 @@ class env extends uvm_env;
         end
         scb_o = scb::type_id::create("scb_o", this);
         scb_o.cfg = cfg;
+        trc = odve_tr_trace#(odve_qspi_item)::type_id::create("trc_mst", this);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.qspi_imp);
+        agt.mon.item_collected_port.connect(trc.analysis_export);
     endfunction
 endclass : env

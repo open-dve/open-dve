@@ -11,6 +11,8 @@ class env extends uvm_env;
     odve_i3c_agent agt_t;     // target agent, when +i3c_target=mem|seq|both
     odve_i3c_cfg   cfg_t;
     scb            scb_o;
+    // transaction trace of the master monitor (+ODVE_TR_TRACE -> tr_trace.trc_mst.log)
+    odve_tr_trace #(odve_i3c_item) trc;
     virtual odve_i3c_if vif;
 
     function new(string name = "env", uvm_component parent = null);
@@ -48,10 +50,12 @@ class env extends uvm_env;
             agt_t = odve_i3c_agent::type_id::create("agt_t", this);
             scb_o.m_tgt = scb_o.add("tgt_agent", TGT_PID, TGT_BCR, TGT_DCR, TGT_SA);
         end
+        trc = odve_tr_trace#(odve_i3c_item)::type_id::create("trc_mst", this);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.i3c_imp);
+        agt.mon.item_collected_port.connect(trc.analysis_export);
     endfunction
 endclass : env

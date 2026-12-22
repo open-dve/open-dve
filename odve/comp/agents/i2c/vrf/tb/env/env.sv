@@ -11,6 +11,8 @@ class env extends uvm_env;
     odve_i2c_agent agt_s;     // slave agent, +i2c_slave=mem|seq|multi
     odve_i2c_cfg   cfg_s;
     scb            scb_o;
+    // transaction trace of the master monitor (+ODVE_TR_TRACE -> tr_trace.trc_mst.log)
+    odve_tr_trace #(odve_i2c_item) trc;
 
     function new(string name = "env", uvm_component parent = null);
         super.new(name, parent);
@@ -46,10 +48,12 @@ class env extends uvm_env;
         // agent at TGT_*, and with multi the slave agent at TGT2_* as well
         scb_o.add_target(TGT_ADDR7, TGT_ADDR10);
         if (cc_o.slave == "multi") scb_o.add_target(TGT2_ADDR7, TGT2_ADDR10);
+        trc = odve_tr_trace#(odve_i2c_item)::type_id::create("trc_mst", this);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.i2c_imp);
+        agt.mon.item_collected_port.connect(trc.analysis_export);
     endfunction
 endclass : env

@@ -11,6 +11,8 @@ class env extends uvm_env;
     odve_jtag_agent agt_s;     // slave agent, when +jtag_slave=mem|seq
     odve_jtag_cfg   cfg_s;
     scb             scb_o;
+    // transaction trace of the master monitor (+ODVE_TR_TRACE -> tr_trace.trc_mst.log)
+    odve_tr_trace #(odve_jtag_item) trc;
 
     function new(string name = "env", uvm_component parent = null);
         super.new(name, parent);
@@ -47,6 +49,7 @@ class env extends uvm_env;
             agt_s = odve_jtag_agent::type_id::create("agt_s", this);
         end
         scb_o = scb::type_id::create("scb_o", this);
+        trc = odve_tr_trace#(odve_jtag_item)::type_id::create("trc_mst", this);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);
@@ -65,5 +68,6 @@ class env extends uvm_env;
             m.ir_len = cc_o.ir_len(k);
             scb_o.taps.push_back(m);
         end
+        agt.mon.item_collected_port.connect(trc.analysis_export);
     endfunction
 endclass : env
