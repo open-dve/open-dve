@@ -83,14 +83,16 @@ class odve_mdio_slv_drv extends uvm_driver #(odve_mdio_item);
         vif.phy_o  <= 1'b1;
         forever begin
             wait (vif.rst_n === 1'b1);
-            fork
-                frames();
-                begin
-                    wait (vif.rst_n !== 1'b1);
-                    wait (busy == 0);
-                end
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    frames();
+                    begin
+                        wait (vif.rst_n !== 1'b1);
+                        wait (busy == 0);
+                    end
+                join_any
+                disable fork;
+            end join
             vif.phy_oe <= 1'b0;
             vif.phy_o  <= 1'b1;
             if (model != null) model.reset();

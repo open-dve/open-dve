@@ -14,6 +14,12 @@
 // with a shorter spacing interval is a framing error.
 // False start bits on txd are counted (n_glitch) and dropped like a 16550 does.
 //
+// Publication order: the two directions finish characters independently, at
+// times on the same clock edge. Their items are queued and published by one
+// thread after the time step's active events (uvm_wait_for_nba_region), txd
+// before rxd, so subscribers (scoreboard, transaction trace) get the same
+// order on every simulator - not the order the simulator ran the threads in.
+//
 // X/Z (UART_XZ): every line (txd, rxd, rts_n, cts_n) is checked at every
 // clock edge - the edges the character threads sample at - before a value
 // is turned into a bit; one error per line each time it goes to X/Z. Only a
@@ -36,6 +42,7 @@ class odve_uart_mon extends uvm_monitor;
     time         clk_per     = 0;
     protected bit busy[2]    = '{0, 0};   // a character is being received, per direction
     protected bit was_xz[4]  = '{0, 0, 0, 0};
+    protected odve_uart_item pub_tx[$], pub_rx[$];   // finished, not yet published
 
     // Functional coverage: the covergroup is declared in odve_uart_agent_pkg
     // (package scope, `ifdef ODVE_COV_NATIVE); with FCOV=1 the build generates
@@ -59,15 +66,20 @@ class odve_uart_mon extends uvm_monitor;
         t0 = $time;
         @(posedge vif.clk);
         clk_per = $time - t0;             // for gap / break lengths in bit times
+        fork
+            publish_loop();               // not killed by a reset: finished characters still go out
+        join_none
         forever begin
             wait (vif.rst_n === 1'b1);
-            fork
-                watch(ODVE_UART_TX);
-                watch(ODVE_UART_RX);
-                check_xz();
-                wait (vif.rst_n !== 1'b1);
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    watch(ODVE_UART_TX);
+                    watch(ODVE_UART_RX);
+                    check_xz();
+                    wait (vif.rst_n !== 1'b1);
+                join_any
+                disable fork;
+            end join
             if (busy[0] || busy[1]) begin
                 if (busy[0]) n_abort[0]++;
                 if (busy[1]) n_abort[1]++;
@@ -159,7 +171,19 @@ class odve_uart_mon extends uvm_monitor;
             `uvm_info(get_name(), tr.convert2string(), UVM_HIGH)
             dcls = (tr.data == 0) ? 0 : (tr.data == odve_uart_mask(tr.data_bits)) ? 1 : 2;
             `odve_cov_sample(odve_uart_cg, d, int'(tr.data_bits), int'(tr.parity), int'(tr.stop), err_code(tr), int'(dcls), int'(tr.gap_bits))
-            item_collected_port.write(tr);
+            if (dir == ODVE_UART_TX) pub_tx.push_back(tr);
+            else                     pub_rx.push_back(tr);
+        end
+    endtask
+
+    // every character finished in a time step, txd first, at the end of the
+    // step's active events (same time stamp)
+    task publish_loop();
+        forever begin
+            wait (pub_tx.size() + pub_rx.size() > 0);
+            uvm_wait_for_nba_region();
+            while (pub_tx.size() > 0) item_collected_port.write(pub_tx.pop_front());
+            while (pub_rx.size() > 0) item_collected_port.write(pub_rx.pop_front());
         end
     endtask
 endclass

@@ -25,11 +25,13 @@ class ibi_test extends base_test;
     endtask
 
     task wait_ibis(int unsigned n, string what);
-        fork
-            wait (env_o.scb_o.ibi_order.size() >= n);
-            begin wait_clks(20000); `uvm_error(get_name(), $sformatf("%s: %0d IBI(s) expected, %0d seen", what, n, env_o.scb_o.ibi_order.size())) end
-        join_any
-        disable fork;
+        fork begin   // own process: the disable reaches only the threads forked here
+            fork
+                wait (env_o.scb_o.ibi_order.size() >= n);
+                begin wait_clks(20000); `uvm_error(get_name(), $sformatf("%s: %0d IBI(s) expected, %0d seen", what, n, env_o.scb_o.ibi_order.size())) end
+            join_any
+            disable fork;
+        end join
     endtask
 
     virtual task run_phase(uvm_phase phase);
@@ -78,11 +80,13 @@ class ibi_test extends base_test;
         if (d != null) begin
             env_o.cfg.ibi_ack = 0;
             dut_ibi(8'h77);
-            fork
-                wait (d.n_ibi_nack > 0);
-                begin wait_clks(20000); `uvm_error(get_name(), "no NACKed IBI seen") end
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    wait (d.n_ibi_nack > 0);
+                    begin wait_clks(20000); `uvm_error(get_name(), "no NACKed IBI seen") end
+                join_any
+                disable fork;
+            end join
             ccc_dw(I3C_CCC_DISEC_D, d.da, '{I3C_EVT_ENINT}, ack);   // goes out after Sr, behind a NACKed IBI
             n = d.n_ibi_nack;
             wait_clks(2000);

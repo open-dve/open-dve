@@ -23,12 +23,14 @@ class hotjoin_test extends base_test;
     endfunction
 
     task wait_hj(bit acked, string what);
-        fork
-            if (acked) wait (env_o.agt.drv.n_hj_ack >= 1);
-            else       wait (env_o.agt.drv.n_hj_nack >= 1);
-            begin wait_clks(20000); `uvm_error(get_name(), $sformatf("%s: no Hot-Join seen", what)) end
-        join_any
-        disable fork;
+        fork begin   // own process: the disable reaches only the threads forked here
+            fork
+                if (acked) wait (env_o.agt.drv.n_hj_ack >= 1);
+                else       wait (env_o.agt.drv.n_hj_nack >= 1);
+                begin wait_clks(20000); `uvm_error(get_name(), $sformatf("%s: no Hot-Join seen", what)) end
+            join_any
+            disable fork;
+        end join
     endtask
 
     // GETPID at a, compared with the PID the target is built with

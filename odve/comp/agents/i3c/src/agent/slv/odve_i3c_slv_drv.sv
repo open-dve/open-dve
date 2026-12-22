@@ -72,12 +72,19 @@ class odve_i3c_slv_drv extends uvm_driver #(odve_i3c_item);
     endfunction
 
     // ---- API for tests
+    // A request counts from the first clock edge after the call: a test that
+    // calls it at a posedge (wait_clks) would otherwise race this driver's
+    // own step() at that edge, and the simulators order the two differently
+    // (seen: Hot-Join one clock apart on ModelSim and Verilator).
+    protected time ibi_t, hj_t;
     function void request_ibi(bit [7:0] m);
         ibi_pending = 1;
         mdb         = m;
+        ibi_t       = $time;
     endfunction
     function void request_hj();
         hj_pending = 1;
+        hj_t       = $time;
     endfunction
 
     function bit [63:0] daa_id();
@@ -87,10 +94,10 @@ class odve_i3c_slv_drv extends uvm_driver #(odve_i3c_item);
         return arb_hj ? {I3C_HJ_ADDR, 1'b0} : {da, 1'b1};
     endfunction
     function bit ibi_ok();
-        return ibi_pending && enint && has_da && cfg.bcr[1];
+        return ibi_pending && $time > ibi_t && enint && has_da && cfg.bcr[1];
     endfunction
     function bit hj_ok();
-        return hj_pending && !has_da && enhj;
+        return hj_pending && $time > hj_t && !has_da && enhj;
     endfunction
     function bit dir_ok(bit [7:0] c, bit rnw);
         case (c)

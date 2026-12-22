@@ -367,19 +367,24 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
         vif.m_sda_pp <= 1'b0;
     endfunction
 
-    task main_loop();
-        forever begin
-            seq_item_port.try_next_item(req);
-            if (req == null) begin
-                tick();
-                if (s_scl && !s_sda) serve_idle_request();
-            end else begin
-                busy = 1;
-                execute(req);
-                busy = 0;
-                seq_item_port.item_done();
-            end
+    // One step of the controller: the item, when there is one, or one clock
+    // of watching the idle bus for a target's START request. A reset kills
+    // it; the sequencer handshake (try_next_item / item_done) is outside it,
+    // in run_phase, so a reset never cuts the handshake short (an item taken
+    // half-way through try_next_item would otherwise be neither run nor
+    // completed, and the next try_next_item would fail).
+    protected bit done;                            // step() ran to its end
+
+    task step();
+        if (req == null) begin
+            tick();
+            if (s_scl && !s_sda) serve_idle_request();
+        end else begin
+            busy = 1;
+            execute(req);
+            busy = 0;
         end
+        done = 1;
     endtask
 
     virtual task run_phase(uvm_phase phase);
@@ -387,22 +392,33 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
         forever begin
             wait (vif.rst_n === 1'b1);
             repeat (4) tick();
-            fork
-                main_loop();
-                wait (vif.rst_n !== 1'b1);
-            join_any
-            disable fork;
+            while (vif.rst_n === 1'b1) begin
+                seq_item_port.try_next_item(req);
+                done = 0;
+                // own process: the disable reaches step() only, never another
+                // thread of run_phase (a subclass's, for instance)
+                fork begin
+                    fork
+                        step();
+                        wait (vif.rst_n !== 1'b1);
+                    join_any
+                    disable fork;
+                end join
+                busy = 0;
+                if (req != null) begin
+                    if (!done) begin
+                        req.rst_drop = 1;
+                        n_rst_drop++;
+                        `uvm_info(get_name(), {"reset: item dropped: ", req.convert2string()}, UVM_LOW)
+                    end
+                    seq_item_port.item_done();
+                end
+            end
             // reset: abandon the transfer, forget every assigned address
             bus_release();
             da_used.delete();
             da_bcr.delete();
-            if (busy) begin
-                req.rst_drop = 1;
-                n_rst_drop++;
-                `uvm_info(get_name(), {"reset: item dropped: ", req.convert2string()}, UVM_LOW)
-                busy = 0;
-                seq_item_port.item_done();
-            end else `uvm_info(get_name(), "reset (no item in progress)", UVM_MEDIUM)
+            `uvm_info(get_name(), "reset: bus released, dynamic addresses forgotten", UVM_MEDIUM)
         end
     endtask
 endclass

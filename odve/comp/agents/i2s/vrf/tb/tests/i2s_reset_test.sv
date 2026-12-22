@@ -43,12 +43,14 @@ class i2s_reset_test extends base_test;
     // the rising SCK edge of port A at which the monitor sees the WS edge
     // into the first slot (frame start), then `after` more rising edges
     task wait_frame_pos(int unsigned after);
-        logic prev = 1'bx;
+        logic prev;
+        bit   have  = 0;          // prev valid (no X sentinel: Verilator is 2-state)
         bit   first = env_o.cfg_tx.ws_first();
         forever begin
             @(posedge a_vif.sck);
-            if (a_vif.rst_n === 1'b1 && prev === !first && a_vif.ws === first) break;
+            if (a_vif.rst_n === 1'b1 && have && prev === !first && a_vif.ws === first) break;
             prev = a_vif.ws;
+            have = 1;
         end
         repeat (after) @(posedge a_vif.sck);
         #(tc.sck_half_ns / 2);

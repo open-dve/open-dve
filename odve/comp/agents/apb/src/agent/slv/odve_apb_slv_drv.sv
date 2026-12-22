@@ -112,11 +112,13 @@ class odve_apb_slv_drv extends uvm_driver #(odve_apb_item);
         vif.s_pslverr <= 1'b0;
         forever begin
             wait (vif.rst_n === 1'b1);
-            fork
-                serve();
-                @(negedge vif.rst_n);
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    serve();
+                    @(negedge vif.rst_n);
+                join_any
+                disable fork;
+            end join
             if (have_rsp) begin
                 have_rsp = 0;
                 seq_item_port.item_done();

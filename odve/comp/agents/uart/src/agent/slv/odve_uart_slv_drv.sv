@@ -44,6 +44,7 @@ class odve_uart_slv_drv extends uvm_driver #(odve_uart_item);
 
     bit [7:0]      fifo[$];          // MEM mode
     odve_uart_item rsp_q[$];         // SEQ mode: answers waiting for the transmitter
+    time           avail_t[$];       // time each fifo / rsp_q entry was queued (one per entry)
     int unsigned   pending = 0;      // accepted characters not yet answered (the FIFO level)
     int unsigned   n_rx = 0, n_err = 0, n_oe = 0, n_tx = 0, n_reset = 0, n_stale = 0;
     protected int unsigned owed   = 0;   // SEQ: requests published, answer not received yet
@@ -98,6 +99,7 @@ class odve_uart_slv_drv extends uvm_driver #(odve_uart_item);
         vif.s_rxd <= 1'b1;
         fifo.delete();
         rsp_q.delete();
+        avail_t.delete();
         pending = 0;
         popped  = 0;
         update_rts();
@@ -123,6 +125,7 @@ class odve_uart_slv_drv extends uvm_driver #(odve_uart_item);
                 `uvm_info(get_name(), $sformatf("answer to a request from before the reset dropped: %s", rsp.convert2string()), UVM_MEDIUM)
             end else begin
                 rsp_q.push_back(rsp);
+                avail_t.push_back($time);
             end
         end
     endtask
@@ -150,6 +153,7 @@ class odve_uart_slv_drv extends uvm_driver #(odve_uart_item);
             update_rts();
             if (cfg.slv_mode == ODVE_UART_SLV_MEM) begin
                 fifo.push_back(tr.data);
+                avail_t.push_back($time);
             end else begin
                 owed++;
                 req_port.write(tr);
@@ -160,12 +164,16 @@ class odve_uart_slv_drv extends uvm_driver #(odve_uart_item);
     task tx_loop();
         odve_uart_item rsp;
         forever begin
+            // An entry counts from the first clock edge after it was queued:
+            // a character stored at an edge would otherwise be seen at that
+            // same edge or one later, depending on whether rx_loop or this
+            // loop runs first there (ModelSim and Verilator differ).
+            while (avail_t.size() == 0 || avail_t[0] == $time) @(posedge vif.clk);
+            void'(avail_t.pop_front());
             if (cfg.slv_mode == ODVE_UART_SLV_MEM) begin
-                while (fifo.size() == 0) @(posedge vif.clk);
                 rsp = odve_uart_item::type_id::create("rsp");
                 rsp.data = ~fifo.pop_front() & odve_uart_mask(cfg.data_bits);
             end else begin
-                while (rsp_q.size() == 0) @(posedge vif.clk);
                 rsp = rsp_q.pop_front();
             end
             if (rsp.kind == ODVE_UART_DATA) begin

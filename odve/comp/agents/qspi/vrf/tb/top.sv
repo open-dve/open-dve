@@ -14,7 +14,9 @@ module top;
     initial begin
         qspi_if.rst_req = 1'b0;
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        rst_n <= 1'b1;
         forever begin
             @(posedge clk);
             if (qspi_if.rst_req === 1'b1) begin

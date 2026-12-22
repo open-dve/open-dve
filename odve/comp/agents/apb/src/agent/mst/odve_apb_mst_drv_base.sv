@@ -60,14 +60,16 @@ class odve_apb_mst_drv_base extends uvm_driver #(odve_apb_item);
             end
             // Only this driver's own transfer thread is killed by the reset,
             // never a get_next_item in progress.
-            fork
-                drive(req);
-                begin
-                    @(negedge vif.rst_n);
-                    cut = 1;
-                end
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    drive(req);
+                    begin
+                        @(negedge vif.rst_n);
+                        cut = 1;
+                    end
+                join_any
+                disable fork;
+            end join
             if (cut) begin
                 idle();
                 req.aborted = 1;

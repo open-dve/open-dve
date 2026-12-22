@@ -161,11 +161,13 @@ class odve_spmi_mst_drv_base extends uvm_driver #(odve_spmi_item);
             seq_item_port.get_next_item(req);
             if (vif.rst_n !== 1'b1) wait_reset_end();
             `uvm_info(get_name(), {"drive ", req.convert2string()}, UVM_HIGH)
-            fork
-                drive(req);
-                @(negedge vif.rst_n);
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    drive(req);
+                    @(negedge vif.rst_n);
+                join_any
+                disable fork;
+            end join
             if (vif.rst_n !== 1'b1) begin
                 idle();
                 req.bus_reset = 1;

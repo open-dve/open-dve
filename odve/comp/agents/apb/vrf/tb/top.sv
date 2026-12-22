@@ -8,7 +8,9 @@ module top;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        por_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        por_n <= 1'b1;
     end
     // A test pulls the bus reset low in the middle of traffic through the
     // interface's rst_req (reset_test); everything on the bus - DUT,

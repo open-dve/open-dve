@@ -186,12 +186,14 @@ class odve_mdio_mon extends uvm_monitor;
     virtual task run_phase(uvm_phase phase);
         forever begin
             wait (vif.rst_n === 1'b1);
-            fork
-                frames();
-                timing();
-                wait (vif.rst_n !== 1'b1);
-            join_any
-            disable fork;
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    frames();
+                    timing();
+                    wait (vif.rst_n !== 1'b1);
+                join_any
+                disable fork;
+            end join
             // bus reset: whatever frame was in progress is gone
             if (cur != null) begin
                 n_abort++;

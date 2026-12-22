@@ -14,7 +14,9 @@ module top;
     always #5 clk = ~clk;          // 100 MHz system clock; SCK is derived (T = 160 ns by default)
     initial begin
         repeat (4) @(posedge clk);
-        rst_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        rst_n <= 1'b1;
     end
     // Reset in the middle of traffic (i2s_reset_test): the test raises
     // dcfg.rst_req, rst_n goes low at once for dcfg.rst_ns and is released

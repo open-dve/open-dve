@@ -69,8 +69,12 @@ class reset_test extends base_test;
             fork
                 begin run_seq(d); done = 1; end
                 begin
-                    while (mon.ph != p) @(posedge vif.clk);
-                    repeat (rng.urange(1)) @(posedge vif.clk);
+                    // mon.ph is read at falling edges: the monitor updates it
+                    // at rising ones, and reading it at the same edge races the
+                    // monitor (the reset then hit one clock apart on ModelSim
+                    // and Verilator); rst_req follows at that falling edge
+                    do @(negedge vif.clk); while (mon.ph != p);
+                    repeat (rng.urange(1)) @(negedge vif.clk);
                     hit = 1;
                     bus_reset(2 + rng.urange(4));
                 end

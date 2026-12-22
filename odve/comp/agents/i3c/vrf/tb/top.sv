@@ -7,7 +7,9 @@ module top;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        rst_n <= 1'b1;
     end
 
     odve_i3c_if i3c_if (.clk(clk), .rst_n(rst_n));

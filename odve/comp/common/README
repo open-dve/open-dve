@@ -66,7 +66,9 @@ agt.mon.item_collected_port.connect(trc.analysis_export);               // conne
 ```
 
 The stream is named after the component (`tr_trace.trc_mst.log`); one per
-monitor. The item's `convert2string()` is what gets compared, so it should
+monitor analysis port that publishes transactions, with distinct names
+(spmi/rffe add `trc_rst` on the monitor's `rst_port`, i2s has `trc_a` and
+`trc_b`, one per bus monitor). Every agent's env is wired. The item's `convert2string()` is what gets compared, so it should
 print every field the monitor fills in. Cost without `+ODVE_TR_TRACE`: no
 file, one `if` per item.
 

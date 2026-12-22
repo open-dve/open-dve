@@ -96,12 +96,14 @@ class odve_mdio_mst_drv_base extends uvm_driver #(odve_mdio_item);
             req.aborted = 0;
             done = 0;
             n_started++;
-            fork
-                begin drive(req); done = 1; end
-            join_none
-            wait (done || vif.rst_n !== 1'b1);
+            fork begin   // own process: the disable reaches the drive thread only
+                fork
+                    begin drive(req); done = 1; end
+                join_none
+                wait (done || vif.rst_n !== 1'b1);
+                if (!done) disable fork;
+            end join
             if (!done) begin
-                disable fork;
                 req.aborted = 1;
                 req.resp    = 0;
                 n_abort++;

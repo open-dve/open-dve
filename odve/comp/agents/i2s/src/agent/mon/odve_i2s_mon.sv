@@ -76,6 +76,7 @@ class odve_i2s_mon extends uvm_monitor;
         int unsigned pos = 0, u, slot, i, seen_rst = 0;
         bit          synced = 0, win_ok = 0, pad_err = 0;
         logic        ws, sd, prev_ws = 1'bx;
+        bit          have_prev = 0;  // prev_ws valid (no X sentinel: Verilator is 2-state, 1'bx reads as 0)
         bit [31:0]   words [ODVE_I2S_MAX_SLOTS];
         forever begin
             @(posedge vif.sck);
@@ -85,14 +86,14 @@ class odve_i2s_mon extends uvm_monitor;
                     n_rst_drop++;
                     `uvm_info(get_name(), $sformatf("bus reset: partial frame discarded (SCK period %0d of %0d)", pos, n), UVM_MEDIUM)
                 end
-                synced = 0; win_ok = 0; prev_ws = 1'bx;
+                synced = 0; win_ok = 0; have_prev = 0;
                 if (vif.rst_n !== 1'b1) continue;
             end
             if ($isunknown(vif.sck)) begin
                 n_other_err++;
                 n_x_err++;
                 `uvm_error("I2S_X", $sformatf("%s: SCK unknown (%b)", get_full_name(), vif.sck))
-                synced = 0; win_ok = 0; prev_ws = 1'bx;
+                synced = 0; win_ok = 0; have_prev = 0;
                 continue;
             end
             ws = vif.ws;
@@ -101,10 +102,10 @@ class odve_i2s_mon extends uvm_monitor;
                 n_other_err++;
                 n_x_err++;
                 `uvm_error("I2S_X", $sformatf("%s: WS=%b SD=%b at a rising SCK edge", get_full_name(), ws, sd))
-                synced = 0; win_ok = 0; prev_ws = 1'bx;
+                synced = 0; win_ok = 0; have_prev = 0;
                 continue;
             end
-            if (prev_ws === !cfg.ws_first() && ws === cfg.ws_first()) begin
+            if (have_prev && prev_ws === !cfg.ws_first() && ws === cfg.ws_first()) begin
                 if (synced && pos != n - 1) begin
                     n_frame_err++;
                     cov_err(2);
@@ -122,7 +123,8 @@ class odve_i2s_mon extends uvm_monitor;
                     synced = 0; win_ok = 0;
                 end
             end
-            prev_ws = ws;
+            prev_ws   = ws;
+            have_prev = 1;
             if (!synced) continue;
 
             if (ws !== cfg.ws_of(pos)) begin

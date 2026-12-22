@@ -105,8 +105,13 @@ class odve_mdio_item extends uvm_sequence_item;
         endcase
     endfunction
 
+    // The kind is padded by hand: Verilator (5.054) keeps a "%-9s" applied to
+    // a string variable for the specifiers after it ("0x%04h" came out as
+    // "0x54c "), so the trace differed from ModelSim's.
     function string convert2string();
-        return $sformatf("%-9s %s=%0d %s=%0d data=0x%04h pre=%0d ta=%02b%s", kind_name(),
+        string k = kind_name();
+        while (k.len() < 9) k = {k, " "};
+        return $sformatf("%s %s=%0d %s=%0d data=0x%04h pre=%0d ta=%02b%s", k,
                          is_c45() ? "prtad" : "phyad", phyad, is_c45() ? "devad" : "regad", regad,
                          data, pre_len, ta, aborted ? " ABORTED(reset)" : is_read() ? (resp ? " resp" : " NO-RESP") : "");
     endfunction

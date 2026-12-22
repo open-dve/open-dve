@@ -19,7 +19,9 @@ module top;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        por_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        por_n <= 1'b1;
     end
     wire rst_n = por_n && (rffe_if.rst_req !== 1'b1);
 

@@ -65,12 +65,14 @@ class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
             if (vif.rst_n !== 1'b1) wait_out_of_reset();
             req.aborted = 0;
             done = 0;
-            fork
-                begin drive_item(req); done = 1; end
-            join_none
-            wait (done || vif.rst_n !== 1'b1);
+            fork begin   // own process: the disable reaches the drive thread only
+                fork
+                    begin drive_item(req); done = 1; end
+                join_none
+                wait (done || vif.rst_n !== 1'b1);
+                if (!done) disable fork;
+            end join
             if (!done) begin
-                disable fork;
                 req.aborted = 1;
                 n_abort++;
                 vif.txd <= 1'b1;
