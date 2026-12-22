@@ -246,6 +246,7 @@ atb :
 
 # Optimise/elaborate the design into tb.$(TOP)_o (vopt). Not part of `all`:
 # vsim elaborates by itself at `make run`, so this is an explicit check only.
+# Unverified: ModelSim Starter ships no vopt, and no full Questa was at hand.
 elab : 
 	cd $(COMP_DIR) && \
 	vopt tb.$(TOP) -o $(TOP)_o \

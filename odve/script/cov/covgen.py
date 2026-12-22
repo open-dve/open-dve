@@ -2,7 +2,7 @@
 """covgen.py - the functional-coverage tool of odve (doc/fcov-plan.md 5.2).
 
   covgen.py scan    -f <filelist>... -o <dir> [--model NAME]        pre-compile step (`acov`)
-  covgen.py merge   <covmap.json> <run-dir-or-dump>... -o cov.db.json
+  covgen.py merge   <covmap.json> <run-dir-or-dump>... -o cov.db.json [--exec ID]
   covgen.py report  <cov.db.json> -o <dir> [--code-cov <coverage.dat|.info|run-dir>...] [--pyucis <exe>]
   covgen.py codecov <coverage.dat|.info|run-dir>... -o <dir>          code coverage alone (Verilator)
   covgen.py analyze <cov.db.json> [--holes] [--tests] [--min]
@@ -18,6 +18,10 @@ scan     reads the sources on the filelists (following `include), parses the
          1, no model written, rather than an empty model that would pass.
 merge    each run's dump (cov.dump at `final`, else the newest complete
          checkpoint cov.dump.0/1) -> one database with per-bin test attribution.
+         --exec ID takes only dumps whose header names that regression
+         execution ("# exec ID ..."; regress.py passes its own): a dump left
+         behind by an earlier execution is skipped, not merged. Without it
+         (make cov) every dump counts, as before.
 report   cov.txt, cov.json, cov.html (single file), cov.yaml (PyUCIS YAML),
          cov.xml (UCIS XML), index.html; with --code-cov also code/ (lines and
          branches per file, from Verilator's coverage.dat via
@@ -89,7 +93,7 @@ def cmd_merge(args):
     if not str(covmap.get("format", "")).startswith("odve-covmap 2"):
         print(f"covgen merge: {args.covmap}: unsupported map format {covmap.get('format')!r}", file=sys.stderr)
         return 1
-    database, messages, ok = covdb.merge(covmap, args.dumps)
+    database, messages, ok = covdb.merge(covmap, args.dumps, exec_id=args.exec_id)
     for m in messages:
         print(f"covgen merge: {m}", file=sys.stderr if "skipped" in m else sys.stdout)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -229,6 +233,8 @@ def main():
     m.add_argument("covmap")
     m.add_argument("dumps", nargs="+", help="run directories or dump files")
     m.add_argument("-o", "--out", default="cov.db.json")
+    m.add_argument("--exec", dest="exec_id", default=None,
+                   help="merge only dumps of this regression execution id (dump header '# exec')")
     m.set_defaults(func=cmd_merge)
 
     r = sub.add_parser("report", help="write the reports from cov.db.json")

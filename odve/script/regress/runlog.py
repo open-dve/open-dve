@@ -1,7 +1,8 @@
 """Verdict of one regression run, read from its own run.log rather than from
 make's exit code: `vsim -batch` exits 0 even when the test hit UVM_ERROR /
 UVM_FATAL, so the UVM report summary at the end of the log is the only
-trustworthy signal. Questa prefixes every logged line with "# ", Verilator
+trustworthy signal. A simulator-level error line (see tool_errors) fails a
+run even under a clean summary. Questa prefixes every logged line with "# ", Verilator
 does not -- both shapes are accepted."""
 import os
 import re
@@ -30,9 +31,30 @@ _TIMEOUT_RE = re.compile(r"^[#\s]*\*\*\* ODVE_TIMEOUT:\s*(.*?)\s*$", re.M)
 # The seed marker the Makefiles append after the simulator (run.mk SEED_MSG):
 # a random seed per run is only useful if the log says which one it was.
 _SEED_RE = re.compile(r"^[#\s]*\*\*\* ODVE_SEED:\s*(\d+)\s*$", re.M)
-# Tool-level failures, for logs with no UVM message at all: Questa's
-# "** Error: ..." / "** Fatal: ..." and Verilator's "%Error: ...".
-_TOOL_ERR_RE = re.compile(r"^[#\s]*(?:\*\*\s*(?:Error|Fatal)\b.*|%Error.*?)$", re.M)
+# Tool-level failures. Questa: "** Error: ...", "** Fatal: ...", "** Error
+# (suppressible): ..." -- also what a failed SV assertion with the default
+# $error severity prints ("** Error: Assertion error."). Verilator: "%Error:"
+# and "%Fatal:", optionally behind a "[<time>] " stamp, which is how a failed
+# immediate/concurrent assertion is reported ("[50] %Error: top.sv:9:
+# Assertion failed in TOP.top"). Warnings and notes never count.
+_TOOL_ERR_RE = re.compile(r"^[#\s]*(?:\[\s*\d+\s*\]\s*)?"
+                          r"(?:\*\*\s*(?:Error|Fatal)\b.*|%(?:Error|Fatal)\b.*?)$", re.M)
+# vsim's closing tally ("# Errors: 1, Warnings: 5"): a vsim-level error that
+# printed no "** Error" line of its own still shows up here.
+_VSIM_TALLY_RE = re.compile(r"^[#\s]*Errors:\s*(\d+),\s*Warnings:\s*\d+\s*$", re.M)
+# Tool error lines that do NOT fail a run. Policy (P1): a simulator error,
+# fatal or failed assertion anywhere in the log fails the run even when the
+# UVM summary is clean, with that line as the reason -- unless it matches an
+# entry here. Each entry needs a comment saying why it is harmless and where it
+# was seen. Surveyed 2026-12 over the 342 run.logs of all 13 agents (247
+# Verilator, 95 ModelSim): no passing run had an error/fatal/assertion line,
+# and every passing ModelSim run ended "# Errors: 0". The only tool line in
+# passing logs is "** Warning: (vsim-3116) Problem reading symbols from
+# .../linuxaloem/ld-linux.so.2" (32-bit ModelSim Starter on a 64-bit host),
+# a warning, so it needs no entry. The list starts empty on purpose.
+BENIGN_TOOL_ERRORS = [
+    # re.compile(r"..."),   # why it is harmless, where it was seen
+]
 
 
 @dataclass
@@ -72,12 +94,30 @@ def extract_error(path, fallback=None):
     messages = _MESSAGE_RE.findall(text)
     if messages:
         return messages[-1]
-    tool = _TOOL_ERR_RE.findall(text)
+    tool = tool_errors(text)
     if tool:
-        return tool[-1].strip()
+        return tool[-1]
     if not text.strip():
         return fallback or "run.log is empty (simulation produced no output)"
     return fallback or "no error message found in run.log"
+
+
+def tool_errors(text):
+    """Simulator-level error lines of a log (see _TOOL_ERR_RE), minus the
+    whitelisted BENIGN_TOOL_ERRORS, stripped of Questa's "# " prefix; plus a
+    synthetic line for a nonzero vsim "Errors: N" tally when no error line
+    was printed at all."""
+    found = []
+    for m in _TOOL_ERR_RE.finditer(text):
+        line = m.group(0).strip().lstrip("#").strip()
+        if not any(b.search(line) for b in BENIGN_TOOL_ERRORS):
+            found.append(line)
+    if not found:
+        for m in _VSIM_TALLY_RE.finditer(text):
+            if int(m.group(1)):
+                found.append(m.group(0).strip().lstrip("#").strip()
+                             + " (vsim's own error count)")
+    return found
 
 
 def read_seed(path):
@@ -160,4 +200,11 @@ def _judge(path, returncode):
     if errors or fatals:
         return RunStatus(False, f"UVM_ERROR={errors} UVM_FATAL={fatals}",
                          errors, fatals, last_error)
+    # A clean UVM summary is not enough: a simulator error, fatal or failed
+    # SV assertion (before or after the summary) fails the run on its own.
+    tool = tool_errors(text)
+    if tool:
+        return RunStatus(False, "simulator error despite a clean UVM summary: " + tool[0]
+                         + (f" (+{len(tool) - 1} more)" if len(tool) > 1 else ""),
+                         errors, fatals, last_error or tool[-1])
     return RunStatus(True, f"UVM_ERROR=0 UVM_FATAL=0", errors, fatals, last_error)

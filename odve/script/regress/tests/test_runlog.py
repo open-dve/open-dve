@@ -112,6 +112,64 @@ class RunLogTest(unittest.TestCase):
         self.assertEqual(summary_counts(summary(err=3, prefix="# ")),
                          {"INFO": 4, "WARNING": 0, "ERROR": 3, "FATAL": 0})
 
+    # ------------------------------------------------------------- tool-level errors (P1)
+    def test_questa_error_line_fails_clean_summary(self):
+        s = self.judge("# ** Error: (vsim-3601) Iteration limit 10000000 reached at time 5 ns.\n"
+                       + summary(prefix="# ") + "# Errors: 1, Warnings: 0\n" + SEED)
+        self.assertFalse(s.passed)
+        self.assertIn("simulator error despite a clean UVM summary", s.reason)
+        self.assertIn("vsim-3601", s.reason)
+
+    def test_questa_assertion_fails_clean_summary(self):
+        s = self.judge(summary(prefix="# ") + "# ** Error: Assertion error.\n"
+                       "#    Time: 50 ns Started: 40 ns  Scope: top.a_chk File: top.sv Line: 9\n" + SEED)
+        self.assertFalse(s.passed)
+        self.assertIn("Assertion error", s.reason)
+
+    def test_questa_fatal_line_fails(self):
+        s = self.judge("# ** Fatal: (vsim-3421) Value -1 is out of range 0 to 15.\n" + summary(prefix="# "))
+        self.assertFalse(s.passed)
+        self.assertIn("** Fatal", s.reason)
+
+    def test_verilator_timestamped_assertion_fails(self):
+        s = self.judge(summary() + "[50] %Error: top.sv:9: Assertion failed in TOP.top: bad\n" + SEED)
+        self.assertFalse(s.passed)
+        self.assertIn("%Error: top.sv:9", s.reason)
+        self.assertIn("Assertion failed", extract_error(os.path.join(self.dir.name, "run.log")))
+
+    def test_verilator_fatal_fails(self):
+        s = self.judge("%Fatal: t.sv:3: stop\n" + summary())
+        self.assertFalse(s.passed)
+
+    def test_vsim_error_tally_alone_fails(self):
+        s = self.judge(summary(prefix="# ") + "# Errors: 2, Warnings: 0\n")
+        self.assertFalse(s.passed)
+        self.assertIn("vsim's own error count", s.reason)
+
+    def test_warnings_and_known_lines_pass(self):
+        s = self.judge("# ** Warning: (vsim-3116) Problem reading symbols from /x/linuxaloem/ld-linux.so.2 : "
+                       "module was not loaded at requested address.\n"
+                       "# ** Warning: Design size of 50079 statements exceeds ModelSim-Intel FPGA Starter "
+                       "Edition recommended capacity.\n"
+                       "%Warning-WIDTH: t.sv:1: something\n"
+                       "# UVM_INFO x.sv(1) @ 0: mon [mon] 3 frames, 0 errors\n"
+                       + summary(prefix="# ") + "# Errors: 0, Warnings: 2\n" + SEED)
+        self.assertTrue(s.passed, s.reason)
+
+    def test_error_text_inside_a_uvm_message_is_not_a_tool_error(self):
+        s = self.judge("UVM_INFO t.sv(1) @ 0: x [X] saw ** Error: in the DUT text and %Error too\n" + summary())
+        self.assertTrue(s.passed, s.reason)
+
+    def test_benign_whitelist_is_honoured(self):
+        import re
+        import runlog
+        runlog.BENIGN_TOOL_ERRORS.append(re.compile(r"harmless thing"))
+        try:
+            s = self.judge("# ** Error: harmless thing\n" + summary(prefix="# "))
+            self.assertTrue(s.passed, s.reason)
+        finally:
+            runlog.BENIGN_TOOL_ERRORS.pop()
+
     # ------------------------------------------------------------- make / timeout / missing
     def test_make_failure_fails_even_with_clean_summary(self):
         s = self.judge(summary(), rc=2)

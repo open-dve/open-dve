@@ -3,12 +3,17 @@ module top;
     import test_pkg::*;
 
     logic clk   = 1'b0;
-    logic rst_n = 1'b0;
+    logic por_n = 1'b0;     // power-on reset
+    logic rst_n;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        por_n = 1'b1;
     end
+    // A test pulls the bus reset low in the middle of traffic through the
+    // interface's rst_req (reset_test); everything on the bus - DUT,
+    // coverage block, agents - sees the one rst_n.
+    assign rst_n = por_n & (apb_if.rst_req !== 1'b1);
 
     odve_apb_if apb_if (.clk(clk), .rst_n(rst_n));
 
@@ -23,7 +28,9 @@ module top;
     initial if ($value$plusargs("apb_slave=%s", slave_sel))
         slave_src = (slave_sel == "dut") ? 0 : (slave_sel == "cov") ? 1 : 2;
     assign apb_if.pready  = (slave_src == 0) ? dut_pready  : (slave_src == 1) ? emu_pready  : apb_if.s_pready;
-    assign apb_if.prdata  = (slave_src == 0) ? dut_prdata  : (slave_src == 1) ? emu_prdata  : apb_if.s_prdata;
+    logic        inj_x = 1'b0;  // xz_test: X on prdata for one sample (4-state simulators only, see below)
+    assign apb_if.prdata  = inj_x ? 'x :
+                            (slave_src == 0) ? dut_prdata  : (slave_src == 1) ? emu_prdata  : apb_if.s_prdata;
     assign apb_if.pslverr = (slave_src == 0) ? dut_pslverr : (slave_src == 1) ? emu_pslverr : apb_if.s_pslverr;
 
     dut dut_i (
@@ -69,6 +76,32 @@ module top;
 `ifdef ODVE_FCOV
     odve_cov_final cov_final ();    // writes the functional-coverage dump at `final (FCOV=1 only)
 `endif
+
+    // X injection for xz_test (+apb_inject_x=<n>): on every second read,
+    // prdata is X around the negedge at which the monitor samples the
+    // completing ACCESS cycle, n times in all, counted in
+    // apb_if.x_injected. A 2-state simulator (Verilator) cannot hold an X,
+    // so it injects nothing and the test reports the check as skipped.
+    logic        x_probe = 1'bx;
+    int unsigned inj_max = 0;
+    initial if ($value$plusargs("apb_inject_x=%d", inj_max) && $isunknown(x_probe)) begin
+        static int unsigned reads = 0;
+        while (apb_if.x_injected < inj_max) begin
+            @(posedge clk);
+            #1;
+            if (rst_n === 1'b1 && apb_if.psel === 1'b1 && apb_if.penable === 1'b1 &&
+                apb_if.pready === 1'b1 && apb_if.pwrite === 1'b0) begin
+                reads++;
+                if (reads % 2 == 0) begin
+                    inj_x = 1'b1;
+                    apb_if.x_injected++;
+                    @(negedge clk);
+                    #1;
+                    inj_x = 1'b0;
+                end
+            end
+        end
+    end
 
     initial repeat (1) $display ("Hello From TB");
     initial begin

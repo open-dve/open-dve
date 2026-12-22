@@ -67,6 +67,11 @@ package odve_cov_pkg;
         static int unsigned     seq      = 0;   // checkpoint sequence number
         static string           dump     = "";  // +odve_cov_dump: file to write, "" = no dump
         static string           test     = "";  // +odve_cov_test: test name for the header
+        // Provenance for the header (P2): which regression execution, seed and
+        // run dir wrote the dump, so a merge can refuse a stale one. "" = "-".
+        static string           exec_id  = "";  // +odve_cov_exec: regression execution id (regress.py)
+        static string           seed     = "";  // +odve_cov_seed: the run's SEED
+        static string           run      = "";  // +odve_cov_run: the run's RUN_DIR / list entry
         static bit              inited   = 0;
         static bit              frozen   = 0;   // hit() drops samples while set (a readback wants a stable store)
         static bit              ext_dumped = 0; // another backend already wrote <dump>: final_dump() leaves it
@@ -86,6 +91,9 @@ package odve_cov_pkg;
             if (!$value$plusargs("odve_cov_dump=%s", dump)) dump = "";
             if (!$value$plusargs("odve_cov_test=%s", test)) test = "";
             if (!$value$plusargs("odve_cov_every=%d", every)) every = 0;
+            if (!$value$plusargs("odve_cov_exec=%s", exec_id)) exec_id = "";
+            if (!$value$plusargs("odve_cov_seed=%s", seed)) seed = "";
+            if (!$value$plusargs("odve_cov_run=%s", run)) run = "";
         endfunction
 
         // The one hot path: increment a bin, saturating.
@@ -105,6 +113,11 @@ package odve_cov_pkg;
         // non-zero bins only, then a closing "# end <tag>" line - a reader
         // treats a file without it as truncated. `backend` names another
         // source of the counts ("emu"); "" is this store.
+        // A header value must be one token: the reader pairs "key value".
+        static function string or_dash(string v);
+            return (v == "") ? "-" : v;
+        endfunction
+
         static function int open_dump(string path, longint unsigned samples, string backend);
             int fd = $fopen(path, "w");
             if (fd == 0) begin
@@ -115,6 +128,7 @@ package odve_cov_pkg;
             $fwrite(fd, "# model %s hash %s\n", `ODVE_COV_MODEL, `ODVE_COV_HASH);
             $fwrite(fd, "# test %s covcnt %0d n %0d\n", test, W, N);
             $fwrite(fd, "# samples %0d\n", samples);
+            $fwrite(fd, "# exec %s seed %s run %s\n", or_dash(exec_id), or_dash(seed), or_dash(run));
             if (backend != "") $fwrite(fd, "# backend %s\n", backend);
             return fd;
         endfunction

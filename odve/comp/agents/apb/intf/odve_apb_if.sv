@@ -25,4 +25,9 @@ interface odve_apb_if #(
     logic              s_pready;
     logic [DATA_W-1:0] s_prdata;
     logic              s_pslverr;
+    // testbench controls (vrf/tb/top.sv): a test raises rst_req to pull
+    // rst_n low in the middle of traffic (reset_test); x_injected counts the
+    // X values top forced onto prdata for xz_test (4-state simulators only).
+    logic              rst_req = 1'b0;
+    int unsigned       x_injected = 0;
 endinterface

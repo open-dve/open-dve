@@ -1,0 +1,93 @@
+# CI of open-dve: what can run on a hosted runner.
+#
+# ModelSim/Questa cannot run here: the primary simulator is a licensed,
+# locally installed tool (ModelSim Starter on the developers' machines), so
+# the Questa half of the `vrf-workflow` gate - `make lint`, `make all run`,
+# `./regress.py submit` without VERILATOR=1 - stays a local pre-push step.
+# This workflow covers the Python tooling, the static rules and the
+# Verilator half of the gate for the reference agent.
+name: ci
+
+on:
+  push:
+    branches: [develop, main, master, "feature/**", "fix/**", "docs/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: python tooling + static checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Universal Ctags (index tag-layer tests)
+        run: sudo apt-get update && sudo apt-get install -y universal-ctags
+      - name: regress unit tests (verdict, list, manifest/JUnit)
+        working-directory: odve/script/regress
+        run: python -m unittest discover -s tests -v
+      - name: coverage tool unit tests
+        working-directory: odve/script/cov
+        run: python -m unittest discover -s . -p "test_*.py" -v
+      - name: rand / trace-diff unit tests
+        working-directory: odve/script/rand
+        run: python -m unittest discover -s tests -v
+      - name: requirements checker unit tests
+        working-directory: odve/script/req
+        run: python -m unittest discover -s tests -v
+      - name: code index unit tests (tag layer; the pyslang tests skip without the venv)
+        working-directory: odve/script/index
+        env:
+          ODVE_CTAGS: /usr/bin/ctags
+        run: python -m unittest discover -s tests -v
+      - name: rand_check over odve/comp (no $urandom/randomize outside odve_rand)
+        run: python odve/script/rand/rand_check.py odve/comp
+      - name: requirements traceability (doc/req.md vs submit.list)
+        # Non-blocking until the known mismatches are fixed in the agents'
+        # req.md (spmi REQ-SPMI-042/070, rffe REQ-RFFE-042/050: verified
+        # outside submit, absent from the traceability table). Drop
+        # continue-on-error once req_check passes.
+        continue-on-error: true
+        run: python odve/script/req/req_check.py
+
+  verilator-apb:
+    name: apb submit on Verilator
+    runs-on: ubuntu-24.04
+    # The same Verilator as script/verilator-docker/setup.sh and the portable
+    # bundle pin (5.054); the image's entrypoint is replaced by the runner.
+    container:
+      image: verilator/verilator:v5.054
+    timeout-minutes: 60
+    steps:
+      - name: tools the image lacks
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 git ca-certificates
+      - uses: actions/checkout@v4
+      - name: regress apb submit (VERILATOR=1)
+        shell: bash
+        run: |
+          set -eo pipefail
+          # the checkout belongs to another uid than the container's root:
+          # without this git refuses it and the manifest has no git rev
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          export VERILATOR_ROOT="$(verilator --getenv VERILATOR_ROOT)"
+          verilator --version
+          cd odve/comp/agents/apb/vrf/work/run
+          source sourceme
+          ./regress.py submit -j 2 -quiet -exer -ropts="VERILATOR=1"
+      - name: keep the regression record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apb-submit-verilator
+          path: |
+            odve/comp/agents/apb/vrf/work/run/regress_submit.manifest.json
+            odve/comp/agents/apb/vrf/work/run/regress_submit.junit.xml
+            odve/comp/agents/apb/vrf/work/run/*/run.log
+          if-no-files-found: warn
