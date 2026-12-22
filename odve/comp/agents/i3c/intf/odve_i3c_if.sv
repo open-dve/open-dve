@@ -47,6 +47,16 @@ interface odve_i3c_if (
     logic       d_ibi_req = 1'b0;
     logic [7:0] d_ibi_mdb = 8'h00;
 
+    // Testbench requests (vrf/tb/top.sv serves them; nothing else reads them):
+    //   rst_req  1 -> top pulses rst_n low (the whole bus: controller, targets,
+    //            RTL target) and clears rst_req when rst_n is high again
+    //   xz_req   1 -> top forces SDA to X, 2 -> SCL to Z, for one clk in the
+    //            middle of the next SCL low phase, then clears xz_req
+    //            (ModelSim only: a 2-state simulator has no X; top compiles
+    //            it out under VERILATOR)
+    logic       rst_req = 1'b0;
+    logic [1:0] xz_req  = 2'd0;
+
     logic pull_low;
     logic drive_hi;
     logic contention;

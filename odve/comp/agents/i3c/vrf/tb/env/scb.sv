@@ -12,6 +12,16 @@
 // enables - the resolved SDA would hide a target that stayed silent while
 // another ACKed). A broadcast 7E/W must be ACKed by every online target, a
 // directed header by exactly the target the model puts at that address.
+// The 7E/W ahead of a private transfer or a direct CCC has no item of its
+// own: its ACK comes on the following item (bc_ack / bc_ack_by) and is held
+// to the same rule - every online target ACKs it.
+//
+// Reset: on every falling rst_n after the start (vif, set by env) each model
+// goes back to its reset state - no dynamic address, events enabled, MWL
+// 0x0010, no protocol error, registers 0, pointer 0 - and the expected IBIs
+// (exp_mdb) are flushed. Which targets are online does not change (power is
+// not reset). The monitor discards the transfer the reset cut off, so no
+// partial item reaches the models.
 // Addressing: after every ENTDAA and every ACKed SETDASA the online targets'
 // dynamic addresses must be pairwise different and not reserved
 // (i3c_addr_reserved), and by_da() flags an address two targets hold.
@@ -33,6 +43,12 @@ class i3c_tgt_model extends uvm_object;
     bit [7:0]    exp_mdb[$];      // MDBs the test expects from this target's IBIs, in order
     int unsigned n_ibi_ack, n_ibi_nack, n_hj;
 
+    function void reset();
+        has_da = 0; da = 0; enint = 1; enhj = 1; mwl = 16'h0010; perr = 0; ptr = 0;
+        foreach (regs[i]) regs[i] = 8'h00;
+        exp_mdb.delete();
+    endfunction
+
     function new(string name = "i3c_tgt_model");
         super.new(name);
     endfunction
@@ -47,10 +63,11 @@ class scb extends uvm_component;
     `uvm_component_utils(scb)
 
     uvm_analysis_imp_i3c #(odve_i3c_item, scb) i3c_imp;
+    virtual odve_i3c_if vif;      // rst_n only (set by env)
 
     i3c_tgt_model models[$];
     i3c_tgt_model m_dut, m_tgt;   // null when absent
-    int unsigned  n_items, n_wr, n_rd, n_ccc, n_daa_rounds, n_ibi, n_hj, n_perr;
+    int unsigned  n_items, n_wr, n_rd, n_ccc, n_daa_rounds, n_ibi, n_hj, n_perr, n_rst;
     bit [6:0]     ibi_order[$];   // addresses of ACKed IBIs, in bus order
 
     function new(string name = "scb", uvm_component parent = null);
@@ -93,6 +110,25 @@ class scb extends uvm_component;
     function void chk_ack_by(odve_i3c_item tr, bit [1:0] exp, string s);
         chk(tr.ack_by == exp, $sformatf("%s: ACK driven by targets %02b (bit 0 agent, bit 1 RTL), expected %02b", s, tr.ack_by, exp));
     endfunction
+    // the 7E/W header in front of a private transfer / direct CCC
+    function void chk_bc_ack(odve_i3c_item tr, string s);
+        if (!tr.bc_7e) return;
+        chk(tr.bc_ack == (n_online() > 0), $sformatf("%s: the 7E/W ahead of it ACK=%0b with %0d target(s) on the bus", s, tr.bc_ack, n_online()));
+        chk(tr.bc_ack_by == online_mask(), $sformatf("%s: the 7E/W ahead of it ACKed by targets %02b (bit 0 agent, bit 1 RTL), every online one = %02b",
+                                                     s, tr.bc_ack_by, online_mask()));
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        if (vif == null) return;
+        wait (vif.rst_n === 1'b1);
+        forever begin
+            wait (vif.rst_n !== 1'b1);
+            n_rst++;
+            foreach (models[i]) models[i].reset();
+            `uvm_info(get_name(), $sformatf("reset %0d: every target model back to its reset state, expected IBIs flushed", n_rst), UVM_LOW)
+            wait (vif.rst_n === 1'b1);
+        end
+    endtask
 
     // every online target's dynamic address is unique and not reserved
     function void chk_unique(string after);
@@ -137,6 +173,7 @@ class scb extends uvm_component;
         string        s = tr.convert2string();
         n_items++;
         if (tr.n_perr > 0) n_perr++;
+        chk_bc_ack(tr, s);
         case (tr.kind)
             I3C_PRIV_WR, I3C_PRIV_RD: begin
                 m = by_da(tr.addr);
@@ -261,8 +298,8 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d transfers: %0d private writes, %0d private reads, %0d CCCs, %0d ENTDAA rounds, %0d IBIs, %0d Hot-Joins, %0d with parity errors",
-                                        n_items, n_wr, n_rd, n_ccc, n_daa_rounds, n_ibi, n_hj, n_perr), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d transfers: %0d private writes, %0d private reads, %0d CCCs, %0d ENTDAA rounds, %0d IBIs, %0d Hot-Joins, %0d with parity errors, %0d resets",
+                                        n_items, n_wr, n_rd, n_ccc, n_daa_rounds, n_ibi, n_hj, n_perr, n_rst), UVM_LOW)
         foreach (models[i]) if (models[i].exp_mdb.size() > 0)
             `uvm_error(get_name(), $sformatf("%s: %0d expected IBI(s) never delivered", models[i].tag, models[i].exp_mdb.size()))
         if (n_items == 0) `uvm_error(get_name(), "no I3C transfers observed")

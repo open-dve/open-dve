@@ -30,6 +30,7 @@ class env extends uvm_env;
         agt = odve_i3c_agent::type_id::create("agt", this);
 
         scb_o = scb::type_id::create("scb_o", this);
+        scb_o.vif = vif;
         if (cc_o.has_dut()) scb_o.m_dut = scb_o.add("dut", DUT_PID, DUT_BCR, DUT_DCR, DUT_SA);
 
         if (cc_o.has_tgt_agent()) begin

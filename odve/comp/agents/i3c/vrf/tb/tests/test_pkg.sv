@@ -19,6 +19,8 @@ package test_pkg;
     `include "ibi_test.sv"
     `include "setdasa_test.sv"
     `include "hotjoin_test.sv"
+    `include "reset_test.sv"
+    `include "xz_test.sv"
 endpackage
 
 `endif

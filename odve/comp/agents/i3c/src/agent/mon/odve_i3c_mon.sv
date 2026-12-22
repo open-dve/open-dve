@@ -33,15 +33,28 @@ endclass
 //     ACK of every header after a repeated START - private after 7E/W,
 //     direct CCC, ENTDAA - and the ENTDAA ID/address/ACK bits)
 //
-// Each target-ACKed item carries ack_by: which target drivers (the
-// interface's per-driver enables, not the resolved SDA) pulled the ACK bit
-// low, so a checker can tell "every target ACKed" from "one did".
 //   - SCL low or high for less than 2 clks inside a transfer
 //   - write T-bit (odd parity) wrong (unless cfg.perr_is_error == 0: then
 //     only counted, item.n_perr / item.perr_idx)
 //   - ENTDAA address parity wrong, or a target ACKing an address with bad
 //     parity
 //   - a transfer ending inside a byte, or a read continuing after T=0
+//   - X/Z (id I3C_XZ): SCL, SDA or a driver's SDA enable unknown at a sample
+//     while rst_n is high. Checked on the 4-state values before they are
+//     turned into bits; the unknown sample is then replaced by the previous
+//     known value of the line (so one glitch gives one error, not a phantom
+//     START/STOP). Verilator is 2-state: there the check never fires.
+//
+// Each target-ACKed item carries ack_by: which target drivers (the
+// interface's per-driver enables, not the resolved SDA) pulled the ACK bit
+// low, so a checker can tell "every target ACKed" from "one did". An item
+// whose header came after Sr behind a 7E/W header (private transfer with
+// the 7E header, direct CCC) also carries that 7E/W's ACK as bc_ack /
+// bc_ack_by, since the 7E/W produces no item of its own.
+//
+// Reset (rst_n low): the transfer in progress is discarded - no item, no
+// coverage sample, no protocol error for the cut-off frame; n_rst_drop
+// counts the discarded ones. Decoding restarts at the next START.
 class odve_i3c_mon extends uvm_monitor;
     `uvm_component_utils(odve_i3c_mon)
 
@@ -50,6 +63,9 @@ class odve_i3c_mon extends uvm_monitor;
     odve_i3c_cfg        cfg;
 
     int unsigned n_seen, n_perr_seen, n_contention;
+    int unsigned n_xz;          // samples with an unknown SCL/SDA/SDA enable
+    int unsigned n_rst;         // resets seen (falling rst_n after the first release)
+    int unsigned n_rst_drop;    // transfers cut off by a reset and discarded
 
     // Functional coverage: the covergroup is declared in odve_i3c_agent_pkg
     // (package scope, `ifdef ODVE_COV_NATIVE); with FCOV=1 the build
@@ -123,7 +139,7 @@ class odve_i3c_mon extends uvm_monitor;
         item_collected_port.write(it);
     endfunction
 
-    function void decode_priv(odve_i3c_seg s, bit bc_7e);
+    function void decode_priv(odve_i3c_seg s, bit bc_7e, bit bc_ack = 0, bit [1:0] bc_ack_by = 0);
         odve_i3c_item it = odve_i3c_item::type_id::create("tr");
         bit [7:0] h = s.byte_at(0);
         it.addr  = h[7:1];
@@ -131,6 +147,8 @@ class odve_i3c_mon extends uvm_monitor;
         it.kind  = h[0] ? I3C_PRIV_RD : I3C_PRIV_WR;
         it.ack   = (s.bits.size() > 8) && !s.bits[8];
         it.bc_7e = bc_7e;
+        it.bc_ack = bc_ack;
+        it.bc_ack_by = bc_ack_by;
         if (s.bits.size() > 8) it.ack_by = s.tlow[8];
         if (bc_7e) check_od(s, 8, 8, "ACK of the private header after Sr 7E/W");
         if (it.ack) begin
@@ -160,8 +178,21 @@ class odve_i3c_mon extends uvm_monitor;
         end
         if (!ack) `uvm_warning(get_name(), "7'h7E/W not acknowledged: no target on the bus")
         if (s.bits.size() < 18) begin
-            // 7E/W with no CCC: the private transfer(s) follow after Sr
-            if (i + 1 < segs.size()) decode_priv(segs[i + 1], 1);
+            // 7E/W with no CCC: the private transfer follows after Sr. The
+            // 7E/W's own ACK (who drove it) travels on that item; a 7E/W
+            // with nothing after it (NACKed: the controller stopped) still
+            // gives an item, so the missing ACK reaches the scoreboard.
+            if (i + 1 < segs.size()) decode_priv(segs[i + 1], 1, ack, s.tlow[8]);
+            else begin
+                odve_i3c_item n = odve_i3c_item::type_id::create("tr");
+                n.kind = I3C_PRIV_WR;
+                n.addr = I3C_BCAST;
+                n.ack  = 0;
+                n.bc_7e = 1;
+                n.bc_ack = ack;
+                n.bc_ack_by = s.tlow[8];
+                emit(n);
+            end
             return i + 2;
         end
         begin
@@ -230,6 +261,9 @@ class odve_i3c_mon extends uvm_monitor;
                 d.kind = rh[0] ? I3C_CCC_DR : I3C_CCC_DW;
                 d.ack  = !r.bits[8];
                 d.ack_by = r.tlow[8];
+                d.bc_7e = 1;
+                d.bc_ack = ack;
+                d.bc_ack_by = s.tlow[8];
                 check_od(r, 8, 8, $sformatf("ACK of the direct CCC 0x%02h header after Sr", c));
                 if (d.ack) begin
                     if (d.rnw) rd_stream(r, 9, d);
@@ -265,17 +299,35 @@ class odve_i3c_mon extends uvm_monitor;
     virtual task run_phase(uvm_phase phase);
         odve_i3c_seg segs[$];
         odve_i3c_seg cur;
-        bit          p_scl = 1, p_sda = 1, in_frame = 0;
+        bit          p_scl = 1, p_sda = 1, in_frame = 0, was_up = 0;
         int unsigned lo_cnt = 0, hi_cnt = 0;
         forever begin
             bit scl, sda;
             @(negedge vif.clk);
             if (vif.rst_n !== 1'b1) begin
+                if (was_up) begin
+                    n_rst++;
+                    if (in_frame) begin
+                        n_rst_drop++;
+                        `uvm_info(get_name(), $sformatf("reset: transfer in progress discarded (%0d segment(s), %0d bit(s) in the last)",
+                                                        segs.size() + (cur != null), cur != null ? cur.bits.size() : 0), UVM_LOW)
+                    end else `uvm_info(get_name(), "reset (bus idle)", UVM_MEDIUM)
+                end
+                was_up = 0;
                 p_scl = 1; p_sda = 1; in_frame = 0; segs.delete(); cur = null;
                 continue;
             end
-            scl = vif.scl;
-            sda = vif.sda;
+            was_up = 1;
+            // X/Z check on the 4-state values, before they become bits
+            if ($isunknown({vif.scl, vif.sda})) begin
+                n_xz++;
+                `uvm_error("I3C_XZ", $sformatf("unknown bus value: SCL=%b SDA=%b (rst_n high)", vif.scl, vif.sda))
+            end else if ($isunknown({vif.m_sda_oe, vif.t_sda_oe, vif.d_sda_oe})) begin
+                n_xz++;
+                `uvm_error("I3C_XZ", $sformatf("unknown SDA output enable: m/t/d = %b%b%b", vif.m_sda_oe, vif.t_sda_oe, vif.d_sda_oe))
+            end
+            scl = $isunknown(vif.scl) ? p_scl : vif.scl;
+            sda = $isunknown(vif.sda) ? p_sda : vif.sda;
             if (vif.contention === 1'b1) begin
                 n_contention++;
                 `uvm_error(get_name(), $sformatf("SDA contention: push-pull high against a low (oe m/t/d = %0b%0b%0b)",

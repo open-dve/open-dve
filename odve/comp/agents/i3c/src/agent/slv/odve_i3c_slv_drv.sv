@@ -20,6 +20,13 @@
 //                     (kind PRIV_WR with data[0] and byte index len, or
 //                     PRIV_RD) and answered by the responding sequence
 //                     (seq/odve_i3c_slv_mem_seq.sv): data[0] and t_end (last)
+//
+// Reset (rst_n low): like the RTL target's asynchronous reset - SDA released
+// at once, the state machine back to idle, no dynamic address, events
+// enabled, MWL 0x0010, no protocol error, registers and pointer 0, and any
+// pending IBI / Hot-Join request dropped. In SEQ mode the responding sequence
+// gets one item with rst = 1 (it clears its registers). cfg.offline is not
+// touched (power, not reset).
 class odve_i3c_slv_drv extends uvm_driver #(odve_i3c_item);
     `uvm_component_utils(odve_i3c_slv_drv)
 
@@ -52,6 +59,8 @@ class odve_i3c_slv_drv extends uvm_driver #(odve_i3c_item);
     bit [6:0]    new_da;
     bit          scl_q = 1, sda_q = 1;
     bit          s_scl, s_sda;
+    bit          in_rst = 1;      // power-on state is the reset state already
+    int unsigned n_rst;
 
     function new(string name = "odve_i3c_slv_drv", uvm_component parent = null);
         super.new(name, parent);
@@ -295,14 +304,40 @@ class odve_i3c_slv_drv extends uvm_driver #(odve_i3c_item);
         end
     endtask
 
+    // every piece of target state back to its reset value
+    task do_reset();
+        drive(0, 0, 0);
+        st = S_IDLE; nxt = S_IDLE; ctx = CTX_NONE;
+        bcnt = 0; nbyte = 0; idle_cnt = 0; sr = 0; ccc = 0; tx = 0;
+        arb = 0; arb_hj = 0; req_drv = 0; is_ccc = 0; ibi_tx = 0; entdaa = 0; tx_last = 0;
+        scl_q = 1; sda_q = 1;
+        has_da = 0; da = 0; enint = 1; enhj = 1; mwl = 16'h0010; perr = 0;
+        ibi_pending = 0; mdb = 0; hj_pending = 0; ptr = 0;
+        foreach (regs[i]) regs[i] = 8'h00;
+        n_rst++;
+        if (cfg.slv_mode == ODVE_I3C_SLV_SEQ) begin
+            odve_i3c_item rq = odve_i3c_item::type_id::create("rq"), rsp;
+            rq.rst = 1;
+            req_port.write(rq);
+            seq_item_port.get_next_item(rsp);
+            seq_item_port.item_done();
+        end
+    endtask
+
     virtual task run_phase(uvm_phase phase);
         regs = new[cfg.nregs];
         drive(0, 0, 0);
-        wait (vif.rst_n === 1'b1);
         forever begin
             @(negedge vif.clk);
             s_scl = vif.scl;
             s_sda = vif.sda;
+            if (vif.rst_n !== 1'b1) begin
+                // asynchronous, like the RTL target: release SDA right away
+                if (!in_rst) do_reset();
+                in_rst = 1;
+                continue;
+            end
+            in_rst = 0;
             @(posedge vif.clk);
             if (cfg.offline) begin
                 scl_q = s_scl; sda_q = s_sda; st = S_IDLE;

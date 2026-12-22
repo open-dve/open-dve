@@ -10,7 +10,7 @@ requirements and their traceability: `doc/req.md`.
 | Path | Contents |
 | --- | --- |
 | `intf/odve_i3c_if.sv` | SCL/SDA, per-driver `*_sda_oe/_o/_pp` (controller `m_`, target agent `t_`, RTL target `d_`), bus resolution with plain logic (pull-up, open-drain lows, push-pull highs, `contention`), DUT IBI side band |
-| `src/item/` | `odve_i3c_item` (kind, addr, ccc, data, len, use_7e, perr_idx, da_pool; results ack, t_end, n_perr, ENTDAA rounds), kinds and CCC constants |
+| `src/item/` | `odve_i3c_item` (kind, addr, ccc, data, len, use_7e, perr_idx, da_pool; results ack, t_end, n_perr, ack_by, bc_ack/bc_ack_by, rst_drop, ENTDAA rounds), kinds and CCC constants, `i3c_addr_reserved()` |
 | `src/agent/` | `odve_i3c_cfg`, sequencers, `odve_i3c_agent`; `mst/` controller driver, `slv/` target driver, `mon/` monitor; covergroup `odve_i3c_cg` in `odve_i3c_agent_pkg.sv` |
 | `seq/` | `odve_i3c_base_seq` (helpers), `odve_i3c_xfer_seq` (one item), `odve_i3c_priv_rand_seq` (random private transfers), `odve_i3c_slv_mem_seq` (responder of the reactive target) |
 | `vrf/` | RTL target `dut/dut.sv`, env + scoreboard, tests, work dirs, rlists |
@@ -48,6 +48,18 @@ every online target on 7E/W, exactly the addressed one otherwise, from the
 interface's per-driver enables), ENTDAA order/IDs/parity handling, that
 dynamic addresses stay unique after every ENTDAA/SETDASA, read data and
 T-bits, GET payloads, parity-error effects, IBI/Hot-Join legality and MDBs.
+The 7E/W in front of a private transfer or a direct CCC has no item of its
+own; its ACK travels on the following item (`bc_ack_by`) and every online
+target must have driven it. On a bus reset (rst_n) the models go back to
+their reset state (spec.md 4.5).
+
+Reset: `rst_n` resets controller and targets together. The controller
+returns the item in progress with `rst_drop = 1` and clears its address
+allocation table; targets lose their dynamic address, registers, enables
+and pending IBI / Hot-Join requests; the monitor discards the cut-off
+transfer (spec.md 4.5). Tests request a reset through `i3c_if.rst_req`
+(served by `tb/top.sv`). The monitor flags X/Z on SCL/SDA/SDA enables
+(`I3C_XZ`); `xz_test` injects them through `i3c_if.xz_req` (ModelSim only).
 The controller keeps the addresses it assigned until RSTDAA, so a later
 ENTDAA (after a Hot-Join) skips them.
 
@@ -60,6 +72,8 @@ ENTDAA (after a Hot-Join) skips them.
 | `ibi_test` | i3c_ibi (both), i3c_ibi_dut | 022-025, 016, 019 |
 | `setdasa_test` | i3c_setdasa (both) | 015, 012 |
 | `hotjoin_test` | i3c_hotjoin (both) | 026 |
+| `reset_test` | i3c_reset, i3c_reset_mem, i3c_reset_seq, i3c_reset_both | 031, 010, 011, 007, 019 |
+| `xz_test` | i3c_xz (ModelSim; skip on Verilator) | 032 |
 
 `mini.list`: i3c_daa. Monitor checks (001-005, 028) run in every test.
 
@@ -83,3 +97,5 @@ ENTDAA (after a Hot-Join) skips them.
 - MWL is not enforced; GETSTATUS activity mode is always 0; a NACKed
   Hot-Join is dropped by the target agent; IBI payload = MDB only.
 - The RTL target has no Hot-Join; only one target per direct CCC item.
+- Reset is bus-wide (`rst_n`): no per-target reset, no RSTACT / target
+  reset pattern; the X/Z check only fires on 4-state simulators.

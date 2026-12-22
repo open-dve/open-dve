@@ -24,6 +24,14 @@
 // ENTDAA - so a later ENTDAA (after a Hot-Join, or with a target that was
 // offline) never repeats an address a target on the bus still holds, while
 // the targets that have one keep it (they do not take part in ENTDAA).
+//
+// Reset (rst_n low, the whole bus - controller and targets - is reset): the
+// item in progress is abandoned at once, SCL and SDA are released (idle
+// high), the item goes back with rst_drop = 1 and partial results (item_done
+// as usual, so the sequence goes on and can see it), and the allocation
+// table (da_used, da_bcr) is cleared: every target has lost its dynamic
+// address. Statistics (n_ibi_*, n_hj_*) are kept. After rst_n rises the
+// driver waits 4 clks and takes the next item.
 class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
     `uvm_component_utils(odve_i3c_mst_drv_base)
 
@@ -34,6 +42,8 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
     bit [7:0]    da_bcr [bit [6:0]];    // BCR of each dynamic address (ENTDAA, GETBCR)
     bit          da_used [bit [6:0]];   // dynamic addresses assigned since the last RSTDAA
     int unsigned n_ibi_ack, n_ibi_nack, n_hj_ack, n_hj_nack;
+    int unsigned n_rst_drop;                       // items cut short by a reset
+    bit          busy;                             // req is being executed
     uvm_analysis_port #(odve_i3c_item) evt_port;   // IBIs / Hot-Joins the driver served
 
     function new(string name = "odve_i3c_mst_drv_base", uvm_component parent = null);
@@ -244,6 +254,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
 
         it.ack = 0;
         it.t_end = 0;
+        it.rst_drop = 0;
         if (it.kind == I3C_PRIV_RD || it.kind == I3C_CCC_DR) it.data.delete();
         h_addr = (is_priv && !it.use_7e) ? it.addr : I3C_BCAST;
         h_rnw  = (is_priv && !it.use_7e) ? (it.kind == I3C_PRIV_RD) : 1'b0;
@@ -349,22 +360,49 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
         `uvm_info(get_name(), it.convert2string(), UVM_HIGH)
     endtask
 
-    virtual task run_phase(uvm_phase phase);
+    function void bus_release();
         vif.m_scl_o  <= 1'b1;
         vif.m_sda_oe <= 1'b0;
         vif.m_sda_o  <= 1'b0;
         vif.m_sda_pp <= 1'b0;
-        wait (vif.rst_n === 1'b1);
-        repeat (4) tick();
+    endfunction
+
+    task main_loop();
         forever begin
             seq_item_port.try_next_item(req);
             if (req == null) begin
                 tick();
                 if (s_scl && !s_sda) serve_idle_request();
             end else begin
+                busy = 1;
                 execute(req);
+                busy = 0;
                 seq_item_port.item_done();
             end
+        end
+    endtask
+
+    virtual task run_phase(uvm_phase phase);
+        bus_release();
+        forever begin
+            wait (vif.rst_n === 1'b1);
+            repeat (4) tick();
+            fork
+                main_loop();
+                wait (vif.rst_n !== 1'b1);
+            join_any
+            disable fork;
+            // reset: abandon the transfer, forget every assigned address
+            bus_release();
+            da_used.delete();
+            da_bcr.delete();
+            if (busy) begin
+                req.rst_drop = 1;
+                n_rst_drop++;
+                `uvm_info(get_name(), {"reset: item dropped: ", req.convert2string()}, UVM_LOW)
+                busy = 0;
+                seq_item_port.item_done();
+            end else `uvm_info(get_name(), "reset (no item in progress)", UVM_MEDIUM)
         end
     endtask
 endclass

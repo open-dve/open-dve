@@ -21,11 +21,21 @@ class odve_i3c_item extends uvm_sequence_item;
     bit          ack;              // address ACK (IBI/Hot-Join: the controller's ACK)
     bit          t_end;            // read: the target ended it (T=0); else the controller aborted
     int unsigned n_perr;           // monitor: write bytes whose T-bit was wrong
-    bit          bc_7e;            // monitor: a private transfer that followed a 7E/W header
+    bit          bc_7e;            // monitor: the item's header followed a 7E/W header after Sr
+                                   //   (private transfer with use_7e, direct CCC); a 7E/W that no
+                                   //   target ACKed and nothing followed gives a PRIV_WR item with
+                                   //   addr = 7'h7E, ack = 0, bc_7e = 1
+    bit          bc_ack;           // monitor, bc_7e items: that 7E/W header was ACKed
+    bit [1:0]    bc_ack_by;        // monitor, bc_7e items: which target drivers ACKed that 7E/W
+                                   //   (same encoding as ack_by); every online target must
     bit [1:0]    ack_by;           // monitor: which target drivers pulled SDA low in the address
                                    //   ACK bit (bit 0: the interface's t_sda_* = target agent,
                                    //   bit 1: d_sda_* = RTL target); controller-, not target-ACKed
                                    //   kinds (IBI, Hot-Join) leave it 0
+    bit          rst_drop;         // controller: the bus reset (rst_n) cut this item short; the
+                                   //   other results are partial, the scoreboard never saw it
+    bit          rst;              // reactive target: not a bus byte but a reset notice (the
+                                   //   responding sequence clears its registers and pointer)
     bit [63:0]   daa_id[$];        // ENTDAA, per round: {PID, BCR, DCR} the winner sent
     bit [6:0]    daa_da[$];        //   the address offered
     bit          daa_par_ok[$];    //   its parity was right
@@ -74,6 +84,8 @@ class odve_i3c_item extends uvm_sequence_item;
         end
         if (kind inside {I3C_PRIV_RD, I3C_CCC_DR}) s = {s, $sformatf(" t_end=%0b", t_end)};
         if (n_perr > 0) s = {s, $sformatf(" PARITY_ERR=%0d", n_perr)};
+        if (bc_7e) s = {s, $sformatf(" 7E/W_ack=%0b by=%02b", bc_ack, bc_ack_by)};
+        if (rst_drop) s = {s, " RESET_DROPPED"};
         foreach (daa_id[i])
             s = {s, $sformatf(" [id=%016h da=0x%02h par_ok=%0b ack=%0b]", daa_id[i], daa_da[i], daa_par_ok[i], daa_ack[i])};
         return s;
