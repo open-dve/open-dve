@@ -3,7 +3,10 @@
 // STATUS.PEC_ERR set and SMBALERT# asserted; the monitor must flag each
 // mismatch (SMB_PEC, demoted and counted here). Against the slave agent the
 // device side is corrupted too (model.bad_rd_pec): the host and the monitor
-// must catch a wrong PEC on reads. First, fixed known-answer vectors
+// must catch a wrong PEC on reads - on every read protocol that carries
+// one: Receive Byte, Read Byte, Read Word, Process Call, Block Read, Block
+// Process Call and the ARA answer - and so must the scoreboard with its own
+// CRC (SCB_PEC, demoted and counted). First, fixed known-answer vectors
 // computed outside the testbench (CRC-8, polynomial 07h, initial 00h, in
 // Python): the CRC-8/SMBUS catalogue check value ("123456789" -> F4h) and
 // two messages to the device at 3Ah, checked against the SV helper and on
@@ -13,7 +16,7 @@
 class smbus_pec_test extends base_test;
     `uvm_component_utils(smbus_pec_test)
 
-    int unsigned n_inj = 0;
+    int unsigned n_inj = 0, n_rd_inj = 0;
 
     function new(string name = "smbus_pec_test", uvm_component parent = null);
         super.new(name, parent);
@@ -22,6 +25,7 @@ class smbus_pec_test extends base_test;
     virtual function void end_of_elaboration_phase(uvm_phase phase);
         super.end_of_elaboration_phase(phase);
         env_o.agt.mon.set_report_severity_id_override(UVM_ERROR, "SMB_PEC", UVM_INFO);
+        env_o.scb_o.set_report_severity_id_override(UVM_ERROR, "SCB_PEC", UVM_INFO);
     endfunction
 
     task bad(odve_smbus_proto_e p, bit [7:0] cmd, bit [7:0] w[$]);
@@ -88,7 +92,15 @@ class smbus_pec_test extends base_test;
             m = mk(SMB_READ_WORD, 8'h11, 1); send_bad_rd(m);
             m = mk(SMB_BLOCK_READ, 8'h30, 1); send_bad_rd(m);
             m = mk(SMB_RECV_BYTE, 8'h00, 1); send_bad_rd(m);
+            m = mk(SMB_READ_BYTE, 8'h03, 1); send_bad_rd(m);
+            m = mk(SMB_PROC_CALL, 8'h20, 1); rand_bytes(m.wdata, 2); send_bad_rd(m);
+            m = mk(SMB_BLOCK_PROC_CALL, 8'h31, 1); rand_bytes(m.wdata, 3); send_bad_rd(m);
             env_o.agt_s.cfg.model.bad_rd_pec = 0;
+            msg(SMB_SEND_BYTE, 8'h41, none, 1);         // SET_ALERT, then a wrong PEC on the ARA answer
+            env_o.agt_s.cfg.model.bad_rd_pec = 1;
+            m = mk(SMB_ARA, 8'h00, 1, SMB_ARA_ADDR); send_bad_rd(m);
+            env_o.agt_s.cfg.model.bad_rd_pec = 0;
+            msg(SMB_SEND_BYTE, 8'h40, none, 1);
             msg(SMB_READ_WORD, 8'h11, none, 1);
         end
         phase.drop_objection(this);
@@ -98,6 +110,7 @@ class smbus_pec_test extends base_test;
         m.bad_pec = 1;      // tells send() the wrong PEC is expected
         send(m);
         n_inj++;
+        n_rd_inj++;
         if (m.pec_ok) `uvm_error(get_name(), {"host did not see the device's wrong PEC: ", m.convert2string()})
     endtask
 
@@ -105,5 +118,7 @@ class smbus_pec_test extends base_test;
         super.check_phase(phase);
         if (env_o.agt.mon.n_pec_err != n_inj)
             `uvm_error(get_name(), $sformatf("%0d PEC errors injected, monitor flagged %0d", n_inj, env_o.agt.mon.n_pec_err))
+        if (env_o.scb_o.n_rd_pec_bad != n_rd_inj)
+            `uvm_error(get_name(), $sformatf("%0d wrong device PECs injected, scoreboard flagged %0d", n_rd_inj, env_o.scb_o.n_rd_pec_bad))
     endfunction
 endclass : smbus_pec_test

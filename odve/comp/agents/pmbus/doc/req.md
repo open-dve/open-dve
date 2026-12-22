@@ -1,7 +1,7 @@
 # PMBus agent - requirements
 
 Spec references are to PMBus 1.3.1 Part II (see `spec.md`). Runs are the
-13 entries of `vrf/work/rlist/submit.list`: `<test>` against the RTL device,
+16 entries of `vrf/work/rlist/submit.list`: `<test>` against the RTL device,
 `_mem` / `_seq` against the slave agent. "Rejected by" names the checker
 that fails a wrong implementation.
 
@@ -26,6 +26,7 @@ that fails a wrong implementation.
 | REQ-PMB-017 | Every command works with and without PEC. | 10.8.1, SMBus 6.4 | `pmbus_basic_test` (both passes), `pmbus_pec_test`, `pmbus_rand_test`; `cp_pec` |
 | REQ-PMB-018 | Both roles: host against the RTL device and against the slave agent in MEM and SEQ mode. | - | `_mem` / `_seq` runs |
 | REQ-PMB-019 | PAGE FFh, group command, ZONE, PAGE_PLUS, STORE/RESTORE, fault limits and responses, DIRECT/VID/IEEE formats, BUSY, CONTROL pin. | 4.3, 4.4, 10.5, 10.8.7, 11.x | not verified (not modelled) |
+| REQ-PMB-020 | A bus reset (rst_n) in the middle of a command - inside the address, the command code, a data byte, the host's PEC, at the command's acknowledge, inside a data byte the device sends - drops the command (host item `rst_drop`), releases SMBCLK/SMBDAT/SMBALERT# while reset is low, reports nothing of it (no protocol error), and returns the device to the profile's reset values: PAGE 0, OPERATION 00h, ON_OFF_CONFIG 18h, VOUT_COMMAND 0200h/0333h, STATUS_CML 00h, STATUS_BYTE 40h (OFF only), SMBALERT# released; the monitor's tracked PAGE is 0 again; normal commands work after it. | profile (spec.md "Device profile"); Part II 10.2.4 "or power" | `pmbus_reset_test` (dut, mem, seq): 6 resets, each after moving the device to PAGE 1 with changed per-page values and a CML fault. Rejected by: the test's read-back of every reset value on both pages, the scoreboard (`reset_model()` on rst_n, then every read compared), the counts dropped = discarded = scoreboard resets = 6, the release check during reset, the monitor's `page`. Mutation-checked: an RTL device whose PAGE survives the reset fails (the scoreboard: PAGE read 01h, expected 00h). |
 
 SMBus-level behaviour underneath (timeouts, ARA, PEC arithmetic, every
 protocol) is verified by the smbus agent's own requirements (`../smbus/doc/req.md`).
@@ -34,20 +35,26 @@ protocol) is verified by the smbus agent's own requirements (`../smbus/doc/req.m
 
 | Requirement | Runs |
 | --- | --- |
-| REQ-PMB-001 | all 13 (monitor), pmbus_fault, pmbus_fault_mem, pmbus_fault_seq (injected) |
+| REQ-PMB-001 | all 16 (monitor), pmbus_fault, pmbus_fault_mem, pmbus_fault_seq (injected) |
 | REQ-PMB-002, 003, 005, 006, 008, 009, 010, 017 | pmbus_basic, pmbus_basic_mem, pmbus_basic_seq (+ pmbus_rand*, pmbus_page*, pmbus_pec*) |
 | REQ-PMB-004 | pmbus_page, pmbus_page_seq, pmbus_basic*, pmbus_rand* |
 | REQ-PMB-007, 011, 013, 014, 015, 016 | pmbus_fault, pmbus_fault_mem, pmbus_fault_seq (+ pmbus_page*, pmbus_rand*; 015 also pmbus_pec*) |
 | REQ-PMB-012 | pmbus_pec, pmbus_pec_seq |
 | REQ-PMB-018 | the `_mem` and `_seq` runs |
 | REQ-PMB-019 | not verified |
+| REQ-PMB-020 | pmbus_reset, pmbus_reset_mem, pmbus_reset_seq |
 
-18 requirements verified, 1 not verified.
+19 requirements verified, 1 not verified.
 
 ## Known gaps
 
 - The PMBus device is one specific two-page implementation; the scoreboard
-  models that device, not every behaviour Part II allows (no device profile
-  separating the two yet).
+  models that device, not every behaviour Part II allows. `spec.md` "Device
+  profile" now states which behaviour is PMBus 1.3.1 and which is this
+  profile's choice, and which files describe the profile; a second profile
+  is not provided.
+- X/Z: the PMBus monitor samples no pins; the 4-state checks are those of
+  the i2c (SMBCLK/SMBDAT) and smbus (SMBALERT#) monitors underneath,
+  verified in those agents (`i2c_xz_test`, `smbus_xz_test`).
 - `force_proto` messages (a command sent with another protocol) bypass the
   host's own PEC check; their response is checked by the scoreboard only.

@@ -103,6 +103,15 @@ NACKs that byte (end of the read). Writing to the ARA (R/W# = 0) should be NACKe
 - Clock low > tTIMEOUT: every device resets its interface.
 - START/STOP inside a byte: I2C bus error; the message is dropped.
 
+## Reset and unknown values (TB definitions)
+
+`rst_n` resets the TB device (registers 0, block empty, STATUS 80h,
+SMBALERT# released) and a message it cuts off is dropped by every
+component without a protocol or PEC error (README "Bus reset"). The SMBus
+clock-low timeout (above) is the protocol's own recovery and is unrelated.
+X/Z on SMBALERT# is a TB/RTL error (`SMB_XZ`), on SMBCLK/SMBDAT the i2c
+monitor's `I2C_XZ`.
+
 ## Modelled / not modelled
 
 Modelled: Quick Command (W/R), Send/Receive Byte, Write/Read Byte, Write/Read

@@ -20,6 +20,7 @@ package test_pkg;
     `include "pmbus_fault_test.sv"
     `include "pmbus_pec_test.sv"
     `include "pmbus_rand_test.sv"
+    `include "pmbus_reset_test.sv"
 endpackage
 
 `endif

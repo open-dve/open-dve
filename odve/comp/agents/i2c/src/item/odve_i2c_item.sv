@@ -21,6 +21,8 @@ class odve_i2c_item extends uvm_sequence_item;
     int unsigned abort_bit  = 3;        //   after this many bits (1..7)
     int          tmo_byte   = -1;       // after this byte's acknowledge, hold SCL low ...
     int unsigned tmo_cycles = 0;        //   ... this many clk cycles, then STOP (SMBus tTIMEOUT)
+    int unsigned nack_clocks = 0;       // after a target's NACK (address or written byte) clock SCL this many
+                                        //   more times before the STOP - illegal (UM10204 3.1.6), the monitor flags it
 
     odve_i2c_seg segs[$];               // I2C_RAW: the segments to run; monitor: every segment seen
 
@@ -36,6 +38,8 @@ class odve_i2c_item extends uvm_sequence_item;
     bit          stretched = 0;         // monitor: a target held SCL low (clock stretching)
     int unsigned max_scl_low = 0;       // monitor: longest SCL low period, clk cycles
     bit          is_gc     = 0;         // monitor: general call (address 0, write)
+    bit          rst_drop  = 0;         // master: the bus reset (rst_n low) cut this transfer off; it was dropped,
+                                        //   the results above are partial and the monitor reports nothing for it
 
     // ---- knobs of user_randomize() -----------------------------------------
     odve_rand    rng;                   // set by the sequence (a spawned stream); own stream if null
@@ -119,6 +123,7 @@ class odve_i2c_item extends uvm_sequence_item;
         if (is_gc)     s = {s, " GC"};
         if (aborted)   s = {s, " ABORTED"};
         if (stretched) s = {s, " STRETCHED"};
+        if (rst_drop)  s = {s, " RESET-DROPPED"};
         return s;
     endfunction
 
@@ -129,6 +134,7 @@ class odve_i2c_item extends uvm_sequence_item;
         kind = o.kind; addr = o.addr; addr10 = o.addr10; wdata = o.wdata; nrd = o.nrd;
         rd_count_hdr = o.rd_count_hdr; rd_extra = o.rd_extra;
         abort_byte = o.abort_byte; abort_bit = o.abort_bit; tmo_byte = o.tmo_byte; tmo_cycles = o.tmo_cycles;
+        nack_clocks = o.nack_clocks; rst_drop = o.rst_drop;
         segs.delete();
         foreach (o.segs[i]) segs.push_back(o.segs[i].clone());
         addr_ack = o.addr_ack; aack = o.aack; wack = o.wack; wr_nack = o.wr_nack; rdata = o.rdata; mack_last = o.mack_last;

@@ -5,12 +5,14 @@
 // (layering; i2c_sqr is set by the agent). Results go back into the item:
 // addr_ack, ack, nack_byte, rdata, count, pec_present/pec_rx/pec_ok, and
 // with extra_rd (an over-read) the bytes past the PEC in rd_excess.
+// A bus reset during the message: the i2c driver drops the transfer; the
+// item comes back with rst_drop = 1 (n_dropped, not n_items).
 class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
     `uvm_component_utils(odve_smbus_mst_drv)
 
     odve_smbus_cfg cfg;
     odve_i2c_sqr   i2c_sqr;
-    int unsigned   n_items = 0;
+    int unsigned   n_items = 0, n_dropped = 0;
 
     function new(string name = "odve_smbus_mst_drv", uvm_component parent = null);
         super.new(name, parent);
@@ -98,6 +100,8 @@ class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
         m.rd_excess.delete();
         m.pec_present = 0;
         m.pec_ok = 1;
+        m.rst_drop = t.rst_drop;
+        if (t.rst_drop) return;
         if (t.kind == I2C_WRITE) begin
             m.pec_present = m.pec && m.proto != SMB_QUICK_W && t.wack.size() == t.wdata.size();
             if (m.pec_present) m.pec_rx = t.wdata[t.wdata.size() - 1];
@@ -137,7 +141,8 @@ class odve_smbus_mst_drv extends uvm_driver #(odve_smbus_item);
             s.item = t;
             s.start(i2c_sqr);
             from_i2c(req, t);
-            n_items++;
+            if (req.rst_drop) n_dropped++;
+            else              n_items++;
             `uvm_info(get_name(), req.convert2string(), UVM_HIGH)
             seq_item_port.item_done();
         end

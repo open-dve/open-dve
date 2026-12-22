@@ -28,6 +28,7 @@ class odve_pmbus_item extends uvm_sequence_item;
     bit                alert   = 0;          // monitor: SMBALERT# low at the end
     odve_smbus_proto_e proto   = SMB_UNKNOWN;// the SMBus protocol used
     bit [7:0]          raw_wr[$], raw_rd[$]; // monitor: the bytes on the bus after the address (see odve_smbus_item)
+    bit                rst_drop = 0;         // host: the bus reset cut the command off; dropped, results partial
 
     // ---- knobs of user_randomize() -----------------------------------------
     odve_rand          rng;
@@ -108,6 +109,7 @@ class odve_pmbus_item extends uvm_sequence_item;
         if (pec_present) s = {s, pec_ok ? " PEC" : " PEC(BAD)"};
         if (!ack)  s = {s, $sformatf(" NACK@%0d", nack_byte)};
         if (alert) s = {s, " ALERT"};
+        if (rst_drop) s = {s, " RESET-DROPPED"};
         return s;
     endfunction
 endclass

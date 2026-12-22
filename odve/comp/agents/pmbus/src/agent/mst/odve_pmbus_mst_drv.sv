@@ -1,13 +1,15 @@
 // PMBus host (master role): each odve_pmbus_item becomes the SMBus message
 // of its command's transaction type (Part II Table 31) - or item.force_proto
 // - and runs on the smbus agent's sequencer (smb_sqr, set by the agent).
-// Results and the decoded value go back into the item.
+// Results and the decoded value go back into the item. A bus reset during
+// the command: dropped by the i2c driver, back with rst_drop = 1
+// (n_dropped, not n_items).
 class odve_pmbus_mst_drv extends uvm_driver #(odve_pmbus_item);
     `uvm_component_utils(odve_pmbus_mst_drv)
 
     odve_pmbus_cfg cfg;
     odve_smbus_sqr smb_sqr;
-    int unsigned   n_items = 0;
+    int unsigned   n_items = 0, n_dropped = 0;
 
     function new(string name = "odve_pmbus_mst_drv", uvm_component parent = null);
         super.new(name, parent);
@@ -47,9 +49,11 @@ class odve_pmbus_mst_drv extends uvm_driver #(odve_pmbus_item);
             req.pec_present = m.pec_present;
             req.pec_ok      = m.pec_ok;
             req.rd_excess   = m.rd_excess;
+            req.rst_drop    = m.rst_drop;
             if (req.rdata.size() == 1 && req.cmd == PMB_VOUT_MODE && req.rdata[0][7:5] == 3'b000) cfg.vout_exp = req.rdata[0][4:0];
             req.value = odve_pmbus_value(req.cmd, (req.op == PMB_WRITE) ? req.wdata : req.rdata, cfg.vout_exp);
-            n_items++;
+            if (req.rst_drop) n_dropped++;
+            else              n_items++;
             `uvm_info(get_name(), req.convert2string(), UVM_HIGH)
             seq_item_port.item_done();
         end

@@ -41,6 +41,7 @@ class env extends uvm_env;
             agt_s = odve_i2c_agent::type_id::create("agt_s", this);
         end
         scb_o = scb::type_id::create("scb_o", this);
+        scb_o.vif = vif;
         // the scoreboard models every target on the bus: the DUT or the slave
         // agent at TGT_*, and with multi the slave agent at TGT2_* as well
         scb_o.add_target(TGT_ADDR7, TGT_ADDR10);

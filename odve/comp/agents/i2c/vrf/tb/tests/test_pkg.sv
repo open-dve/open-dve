@@ -20,6 +20,9 @@ package test_pkg;
     `include "i2c_gencall_test.sv"
     `include "i2c_abort_test.sv"
     `include "i2c_sel10_test.sv"
+    `include "i2c_reset_test.sv"
+    `include "i2c_nackclk_test.sv"
+    `include "i2c_xz_test.sv"
 endpackage
 
 `endif

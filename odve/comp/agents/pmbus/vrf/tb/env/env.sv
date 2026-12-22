@@ -45,6 +45,7 @@ class env extends uvm_env;
             agt_s = odve_pmbus_agent::type_id::create("agt_s", this);
         end
         scb_o = scb::type_id::create("scb_o", this);
+        scb_o.vif = ivif;
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);

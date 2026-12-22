@@ -14,14 +14,23 @@
 // after a repeated START (UM10204 3.1.6: after a NACK the controller sends
 // P or Sr), the last one is followed by STOP. Error injection:
 // abort_byte/abort_bit (STOP inside a written byte) and tmo_byte/tmo_cycles
-// (hold SCL low after a byte, then STOP - an SMBus clock-low timeout).
+// (hold SCL low after a byte, then STOP - an SMBus clock-low timeout) and
+// nack_clocks (after a target's NACK, clock SCL on before the STOP / Sr -
+// illegal per UM10204 3.1.6, for the monitor's check).
+//
+// Bus reset (vif.rst_n low, at any point of a transfer): the transfer in
+// flight is abandoned at once - SCL and SDA released, no STOP - and the item
+// is completed with rst_drop = 1 (its results are partial), so the
+// sequence that sent it is notified through the item; n_items counts only
+// the transfers that ran to their end, n_dropped the others. The driver then
+// waits for rst_n to be released before it takes the next item.
 class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
     `uvm_component_utils(odve_i2c_mst_drv_base)
 
     virtual odve_i2c_if vif;
     odve_i2c_cfg        cfg;
 
-    int unsigned n_items = 0;
+    int unsigned n_items = 0, n_dropped = 0, n_nack_clk = 0;
     protected int  bidx;       // byte index in the transfer (address bytes included)
     protected bit  stopped;    // the transfer was ended early (abort / timeout injection)
     protected odve_i2c_item it;
@@ -107,6 +116,16 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
         stopped = 1;
     endtask
 
+    // After a target's NACK: the nack_clocks injection (SDA released, SCL
+    // clocked on instead of the STOP / repeated START the controller owes).
+    task after_nack();
+        bit s;
+        if (it.nack_clocks == 0) return;
+        `uvm_info(get_name(), $sformatf("%0d SCL clock(s) after a NACK", it.nack_clocks), UVM_MEDIUM)
+        n_nack_clk++;
+        repeat (it.nack_clocks) clock_bit(1'b1, 0, s);
+    endtask
+
     // After a byte's acknowledge: the clock-low timeout injection.
     task after_byte();
         if (it.tmo_byte >= 0 && bidx == it.tmo_byte) begin
@@ -153,6 +172,7 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
         it.addr_ack = 1;
         foreach (it.aack[i]) if (!it.aack[i]) it.addr_ack = 0;
         if (!ack) begin
+            after_nack();
             do_stop();
             return;
         end
@@ -195,14 +215,14 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
                 it.aack.push_back(ack);
                 if (!ack) begin ok = 0; break; end
             end
-            if (!ok) continue;
+            if (!ok) begin after_nack(); continue; end
             if (!sg.is_read()) begin
                 foreach (sg.wdata[k]) begin
                     wr_byte(sg.wdata[k], ack);
                     if (stopped) return;
                     sg.wack.push_back(ack);
                     it.wack.push_back(ack);
-                    if (!ack) begin it.wr_nack = 1; break; end
+                    if (!ack) begin it.wr_nack = 1; after_nack(); break; end
                 end
             end else begin
                 rd_bytes(sg.nrd, sg);
@@ -243,6 +263,7 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
                     it.wack.push_back(ack);
                     if (!ack) begin
                         it.wr_nack = 1;
+                        after_nack();
                         do_stop();
                         return;
                     end
@@ -281,16 +302,42 @@ class odve_i2c_mst_drv_base extends uvm_driver #(odve_i2c_item);
         do_stop();
     endtask
 
+    // drive(t), abandoned when the bus reset asserts; 1 = it was
+    task drive_or_reset(odve_i2c_item t, output bit dropped);
+        dropped = 0;
+        fork begin
+            fork
+                drive(t);
+                wait (vif.rst_n !== 1'b1);
+            join_any
+            disable fork;
+        end join
+        if (vif.rst_n !== 1'b1) begin
+            dropped = 1;
+            scl_drv(1);
+            sda_drv(1);
+        end
+    endtask
+
     virtual task run_phase(uvm_phase phase);
+        bit dropped;
         scl_drv(1);
         sda_drv(1);
-        wait (vif.rst_n === 1'b1);
         forever begin
             seq_item_port.get_next_item(req);
+            wait (vif.rst_n === 1'b1);
             `uvm_info(get_name(), {"start ", req.convert2string()}, UVM_HIGH)
-            drive(req);
-            n_items++;
-            `uvm_info(get_name(), {"done  ", req.convert2string()}, UVM_HIGH)
+            req.rst_drop = 0;
+            drive_or_reset(req, dropped);
+            if (dropped) begin
+                req.rst_drop = 1;
+                n_dropped++;
+                `uvm_info(get_name(), {"bus reset: dropped ", req.convert2string()}, UVM_MEDIUM)
+                wait (vif.rst_n === 1'b1);
+            end else begin
+                n_items++;
+                `uvm_info(get_name(), {"done  ", req.convert2string()}, UVM_HIGH)
+            end
             seq_item_port.item_done();
         end
     endtask

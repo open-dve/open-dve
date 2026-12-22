@@ -102,6 +102,37 @@ class base_test extends uvm_test;
         repeat (n) q.push_back(8'(rng.u16()));
     endfunction
 
+    // ---- bus reset in the middle of traffic (reset_test) ----------------
+    // Run `it` and assert the bus reset (top.sv, uvm_event "odve_bus_reset")
+    // `dly` cycles after the nrise-th rising SCL edge since its START; the
+    // transfer must come back dropped (rst_drop), and every party must have
+    // released both lines while rst_n is low.
+    task xfer_reset(odve_i2c_item it, int unsigned nrise, int unsigned dly, string what);
+        virtual odve_i2c_if vif = env_o.cfg.vif;
+        fork
+            xfer(it);
+            begin
+                int unsigned n = 0;
+                bit p;
+                do @(posedge vif.clk); while (!(vif.scl === 1'b1 && vif.sda === 1'b0));   // START (the bus was idle)
+                p = 1;
+                while (n < nrise) begin
+                    @(posedge vif.clk);
+                    if (vif.scl === 1'b1 && !p) n++;
+                    p = (vif.scl === 1'b1);
+                end
+                repeat (dly) @(posedge vif.clk);
+                `uvm_info(get_name(), $sformatf("bus reset: %s (SCL rise %0d + %0d cycles, SCL=%b SDA=%b)", what, nrise, dly, vif.scl, vif.sda), UVM_LOW)
+                uvm_event_pool::get_global("odve_bus_reset").trigger();
+                wait (vif.rst_n !== 1'b1);
+                repeat (2) @(posedge vif.clk);
+                if (vif.scl !== 1'b1 || vif.sda !== 1'b1)
+                    `uvm_error(get_name(), $sformatf("%s: bus not released during reset (SCL=%b SDA=%b)", what, vif.scl, vif.sda))
+            end
+        join
+        if (!it.rst_drop) `uvm_error(get_name(), {what, ": the reset did not cut the transfer off: ", it.convert2string()})
+    endtask
+
     // the scoreboard must have seen exactly what the master ran
     virtual function void check_phase(uvm_phase phase);
         super.check_phase(phase);
