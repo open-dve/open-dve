@@ -39,6 +39,15 @@ class base_test extends uvm_test;
         seq.start(env_o.agt.sqr);
     endtask
 
+    // a bus reset: ask top for an rst_n pulse, return once it is over
+    task pulse_reset();
+        virtual odve_qspi_if vif = env_o.cfg.vif;
+        vif.rst_req <= 1'b1;
+        wait (vif.rst_n === 1'b0);
+        vif.rst_req <= 1'b0;
+        wait (vif.rst_n === 1'b1);
+    endtask
+
     // random bytes from the test's stream
     function void rnd(int unsigned n, output bit [7:0] d[$]);
         d.delete();

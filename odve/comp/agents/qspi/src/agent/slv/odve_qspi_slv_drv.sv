@@ -10,7 +10,11 @@
 //                      ack = accepted), REQ_BYTE for every data byte to send
 //                      (answer: rdata[0]), REQ_END at cs_n rise with the
 //                      whole frame - answered by odve_qspi_slv_rsp_seq,
-//                      which holds the model.
+//                      which holds the model (REQ_RESET when rst_n falls).
+// Bus reset (rst_n low, checked every cycle): io released at once, a frame
+// in progress abandoned without being executed, the flash put in its reset
+// state (odve_qspi_flash_model::reset()), then the driver waits for the
+// release.
 class odve_qspi_slv_drv extends uvm_driver #(odve_qspi_item);
     `uvm_component_utils(odve_qspi_slv_drv)
 
@@ -20,7 +24,7 @@ class odve_qspi_slv_drv extends uvm_driver #(odve_qspi_item);
     odve_qspi_flash_model model;          // MEM mode
     odve_qspi_decoder     dec;
     longint               cyc = 0;        // system clock cycles (busy timing)
-    int unsigned          n_frames = 0;
+    int unsigned          n_frames = 0, n_resets = 0;
 
     function new(string name = "odve_qspi_slv_drv", uvm_component parent = null);
         super.new(name, parent);
@@ -68,6 +72,22 @@ class odve_qspi_slv_drv extends uvm_driver #(odve_qspi_item);
         cyc++;
     endtask
 
+    // rst_n asserted: release io, abandon the frame (not executed), put the
+    // flash in its reset state, wait for the release
+    task on_reset();
+        odve_qspi_item rsp;
+        vif.s_io_oe <= '0;
+        if (cfg.slv_mode == ODVE_QSPI_SLV_MEM) model.reset();
+        else ask(ODVE_QSPI_REQ_RESET, odve_qspi_item::type_id::create("rst"), rsp);
+        n_resets++;
+        `uvm_info(get_name(), "bus reset: frame abandoned, flash state reset", UVM_MEDIUM)
+        while (vif.rst_n !== 1'b1) tick();
+    endtask
+
+    function bit in_reset();
+        return vif.rst_n !== 1'b1;
+    endfunction
+
     virtual task run_phase(uvm_phase phase);
         vif.s_io    <= '1;
         vif.s_io_oe <= '0;
@@ -76,13 +96,14 @@ class odve_qspi_slv_drv extends uvm_driver #(odve_qspi_item);
             bit          acc, decided, sclk_p;
             bit [7:0]    ob;
             odve_qspi_item tr, rsp;
-            do tick(); while (vif.cs_n !== 1'b0);
+            do tick(); while (vif.cs_n !== 1'b0 && !in_reset());
+            if (in_reset()) begin on_reset(); continue; end
             dec.start(cfg.bus.qpi, cfg.bus.qpi_dummy);
             acc = 0; decided = 0;
             sclk_p = vif.sclk;
             forever begin
                 tick();
-                if (vif.cs_n !== 1'b0) break;
+                if (vif.cs_n !== 1'b0 || in_reset()) break;
                 if (vif.sclk !== sclk_p) begin
                     if (vif.sclk) begin                         // rising: sample
                         dec.rise(vif.io);
@@ -104,6 +125,7 @@ class odve_qspi_slv_drv extends uvm_driver #(odve_qspi_item);
                 end
             end
             vif.s_io_oe <= '0;
+            if (in_reset()) begin on_reset(); continue; end     // cut by the reset: not executed
             tr = dec.finish();
             if (cfg.slv_mode == ODVE_QSPI_SLV_MEM) model.end_frame(tr, acc, cyc);
             else begin

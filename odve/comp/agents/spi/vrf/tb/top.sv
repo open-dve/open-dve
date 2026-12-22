@@ -10,12 +10,25 @@ module top;
     logic clk   = 1'b0;
     logic rst_n = 1'b0;
     always #5 clk = ~clk;
-    initial begin
-        repeat (3) @(posedge clk);
-        rst_n = 1'b1;
-    end
 
     odve_spi_if  spi_if (.clk(clk), .rst_n(rst_n));
+
+    // power-on reset, then a RST_LEN-cycle rst_n pulse whenever a test raises
+    // spi_if.rst_req (reset_test: reset in the middle of traffic)
+    localparam int RST_LEN = 4;
+    initial begin
+        spi_if.rst_req = 1'b0;
+        repeat (3) @(posedge clk);
+        rst_n = 1'b1;
+        forever begin
+            @(posedge clk);
+            if (spi_if.rst_req === 1'b1) begin
+                rst_n <= 1'b0;
+                repeat (RST_LEN) @(posedge clk);
+                rst_n <= 1'b1;
+            end
+        end
+    end
     spi_strap_if strap ();
 
     // Who answers the two chip selects (see tb/env/cc.sv): the RTL slaves

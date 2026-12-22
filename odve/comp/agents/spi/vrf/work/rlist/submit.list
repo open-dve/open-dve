@@ -11,3 +11,7 @@ spi_b2b_mem     : TESTNAME=b2b_test    RUN_OPTS+=+spi_slave=mem
 spi_abort       : TESTNAME=abort_test
 spi_abort_mem   : TESTNAME=abort_test  RUN_OPTS+=+spi_slave=mem
 spi_err         : TESTNAME=err_test
+spi_reset       : TESTNAME=reset_test
+spi_reset_mem   : TESTNAME=reset_test  RUN_OPTS+=+spi_slave=mem
+spi_reset_seq   : TESTNAME=reset_test  RUN_OPTS+=+spi_slave=seq
+spi_xz          : TESTNAME=xz_test

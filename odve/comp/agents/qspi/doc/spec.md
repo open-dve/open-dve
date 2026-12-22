@@ -107,9 +107,26 @@ io3  ----------------------------<A23 ..    A3 >=<M7 M3>-- -- -- --<D7 D3 ...
 | a lane the master must drive is undriven, or the flash drove a read only in part | `QSPI_IO_Z` (`cfg.chk_undriven`) |
 | the flash enables a lane on an ignored or non-read command, or outside a read's data lanes / never drives a taken read | TB scoreboard `QSPI_SCB_DRV` / `QSPI_SCB_NODRV` (from the flash's own enables, `f_io_oe`) |
 | BUSY clear before tPP/tSE/tW minus the tolerance, or still set after it plus the tolerance | TB scoreboard `QSPI_SCB_BUSY` (BUSY predicted from time) |
+| WEL wrong in a status byte: clear while BUSY, still set after the operation ended, set without WREN, lost after WREN | TB scoreboard `QSPI_SCB_WEL` (judged apart from BUSY; the message names the fault) |
+| X/Z on cs_n / sclk, or on an io lane in use at a rising sclk edge | `QSPI_XZ` (4-state simulators only) |
 | /CS rises inside instruction/address/dummy or mid data byte | `QSPI_TRUNC`; program not executed |
 | clocks after a command without data (e.g. SE + extra clocks) | `QSPI_EXTRA`; erase not executed |
 | opcode unknown in the current mode | `QSPI_UNK` (warning) |
+
+## Bus reset (odve)
+
+The datasheet's reset is the software reset 66h/99h (and a /RESET pin on
+some packages), neither modelled. The odve RTL flash and the slave agent
+instead react to the testbench reset `rst_n` (the interface's reset input),
+and the agent defines what happens when it is asserted in the middle of
+traffic:
+
+| Who | On rst_n low |
+| --- | --- |
+| flash (RTL and slave agent) | BUSY, WEL and QE cleared (QE is volatile in this scaled-down device), SPI mode, io released; a frame in progress is abandoned and not executed; the array is kept, except that an operation running (BUSY) is abandoned and its bytes (the page bytes of a program, the sector of an erase) are **undefined** - the RTL flash has done part of it, the slave agent's model all of it |
+| master driver | drops the frame at once (cs_n high, lanes released, sclk idle), completes the item after the release with `rst_cut = 1`, clears `cfg.bus.qpi`; tSHSL counts from the release |
+| monitor | discards the partial frame (no item, no coverage, no protocol error) and publishes a marker item (`rst_mark`); no checks while rst_n is low |
+| TB scoreboard | on the marker: WEL = QE = 0, no operation running; the bytes of an operation that may still have been running are not compared until an erase (or a program of 00h) makes them known again |
 
 ## Modelled / not modelled
 
@@ -117,7 +134,7 @@ Modelled: master and slave (behavioural flash) roles; modes 0 and 3;
 SPI and QPI; formats 1-1-1, 1-1-2, 1-2-2, 1-1-4, 1-4-4, 4-4-4 for read and
 1-1-1, 1-1-4, 4-4-4 for program; the instructions in the table above; WEL,
 BUSY, QE semantics; program/erase semantics and timing (scaled); SFDP read;
-all checks above.
+the bus reset above (odve behaviour); all checks above.
 
 Not modelled: continuous read mode (M5-4 = 10, the master always sends
 M7-0 = 00h), Set Read Parameters C0h (QPI dummy clocks fixed at the power-up

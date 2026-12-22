@@ -12,7 +12,11 @@
 //                     (the slave sequencer's req_fifo) carrying the words
 //                     received so far; the responding sequence answers with
 //                     the next word to send in rsp.miso[0]
-//                     (seq/odve_spi_slv_rsp_seq.sv, or one of your own).
+//                     (seq/odve_spi_slv_rsp_seq.sv, or one of your own);
+//                     a request with slv_reset = 1 when rst_n falls.
+// Bus reset (rst_n low, checked every cycle): MISO released at once, the
+// frame abandoned (words completed before it are already applied, like the
+// RTL slave), the registers back to 0, then the driver waits for the release.
 class odve_spi_slv_drv extends uvm_driver #(odve_spi_item);
     `uvm_component_utils(odve_spi_slv_drv)
 
@@ -20,7 +24,7 @@ class odve_spi_slv_drv extends uvm_driver #(odve_spi_item);
     odve_spi_cfg        cfg;
     uvm_analysis_port #(odve_spi_item) req_port;
     odve_spi_slv_model  model;          // MEM mode
-    int unsigned        n_frames = 0;
+    int unsigned        n_frames = 0, n_resets = 0;
 
     function new(string name = "odve_spi_slv_drv", uvm_component parent = null);
         super.new(name, parent);
@@ -57,6 +61,30 @@ class odve_spi_slv_drv extends uvm_driver #(odve_spi_item);
         end
     endtask
 
+    function bit in_reset();
+        return vif.rst_n !== 1'b1;
+    endfunction
+
+    // rst_n asserted: release MISO, abandon the frame (a partial word was
+    // never applied; complete ones were), registers back to their reset
+    // value 0, wait for the release
+    task on_reset();
+        vif.s_miso_oe[cfg.slv_cs] <= 1'b0;
+        if (cfg.slv_mode == ODVE_SPI_SLV_MEM) model.reset();
+        else begin
+            odve_spi_item req = odve_spi_item::type_id::create("rst");
+            odve_spi_item rsp;
+            req.cs = cfg.slv_cs;
+            req.slv_reset = 1;
+            req_port.write(req);
+            seq_item_port.get_next_item(rsp);
+            seq_item_port.item_done();
+        end
+        n_resets++;
+        `uvm_info(get_name(), "bus reset: frame abandoned, registers reset", UVM_MEDIUM)
+        while (in_reset()) @(posedge vif.clk);
+    endtask
+
     virtual task run_phase(uvm_phase phase);
         int unsigned c = cfg.slv_cs;
         vif.s_miso[c]    <= 1'b1;
@@ -69,7 +97,8 @@ class odve_spi_slv_drv extends uvm_driver #(odve_spi_item);
             int unsigned bitc;
             bit          sclk_p;
             // wait for our select
-            do @(posedge vif.clk); while (vif.cs_n[c] !== 1'b0);
+            do @(posedge vif.clk); while (vif.cs_n[c] !== 1'b0 && !in_reset());
+            if (in_reset()) begin on_reset(); continue; end
             d = cfg.dev[c];
             if (cfg.slv_mode == ODVE_SPI_SLV_MEM) model.start_frame();
             rx.delete();
@@ -80,7 +109,7 @@ class odve_spi_slv_drv extends uvm_driver #(odve_spi_item);
             if (!d.cpha) vif.s_miso[c] <= d.lsb_first ? tx[0] : tx[d.word_bits - 1];
             forever begin
                 @(posedge vif.clk);
-                if (vif.cs_n[c] !== 1'b0) break;
+                if (vif.cs_n[c] !== 1'b0 || in_reset()) break;
                 if (vif.sclk !== sclk_p) begin
                     bit leading = (vif.sclk != d.cpol);
                     if (leading ^ d.cpha) begin                  // sample
@@ -98,6 +127,7 @@ class odve_spi_slv_drv extends uvm_driver #(odve_spi_item);
                 end
             end
             vif.s_miso_oe[c] <= 1'b0;
+            if (in_reset()) begin on_reset(); continue; end
             next_word(rx.size() + 1, rx, 1, d, tx);           // frame over: last writes, no data
             n_frames++;
         end

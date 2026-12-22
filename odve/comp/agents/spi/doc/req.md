@@ -36,6 +36,8 @@ here runs in `vrf/work/rlist/submit.list` (entries `spi_*`); coverpoints are
 | REQ-SPI-025 | All random values come from `odve_rand` streams (same values for the same seed on both simulators). | odve (comp/agents/README.md) | `script/rand/rand_check.py odve/comp/agents/spi` exits 0 (static check, not a simulation) |
 | REQ-SPI-026 | SS must be negated between bytes in CPHA=0. | 4.4.2 | not verified (deliberately not modelled: frames hold `cs_n` low over several words, see spec.md) |
 | REQ-SPI-027 | Mode fault: SS of a master pulled low by another master. | 4.7.1 | not verified (multi-master not modelled) |
+| REQ-SPI-028 | A bus reset (rst_n) in the middle of a frame - in the command word, in a data word of a write or a read, in an inter-word gap: the master drops the frame (`rst_cut`), the monitor discards it, the slaves release MISO and clear every register to 0; traffic afterwards works. | odve (spec.md "Bus reset") | `reset_test` (`spi_reset`, `spi_reset_mem`, `spi_reset_seq`): four resets, each after both register files were filled with random data; after each all 64 registers of both slaves read 0 (test and scoreboard), then write/read-back traffic. Checkers: scoreboard model reset on the monitor's marker (mutation: no marker -> 384 errors), the slaves' reset (mutations: RTL registers not reset -> 391, slave-agent model kept -> 391), master `rst_cut` (mutation -> test error) |
+| REQ-SPI-029 | No X/Z on SCK or a chip select, or on MOSI/MISO at a sampling edge, checked before the value becomes 2-state. | odve | `xz_test` (`spi_xz`): on ModelSim MOSI X for one bit of a data word of two reads, `SPI_XZ` must be reported exactly twice (the frame is then not checked on MISO); on Verilator (2-state) the injection is skipped and the test says so. With the check removed the test fails (0 of 2) |
 
 ## Traceability
 
@@ -47,7 +49,10 @@ here runs in `vrf/work/rlist/submit.list` (entries `spi_*`); coverpoints are
 | `b2b_test` (`spi_b2b`, `spi_b2b_mem`) | 008, 010, 011, 012, 023, 024, 021 |
 | `abort_test` (`spi_abort`, `spi_abort_mem`) | 015, 021 |
 | `err_test` (`spi_err`) | 001, 002, 003, 009, 010, 011, 012, 013, 014 |
+| `reset_test` (`spi_reset`, `spi_reset_mem`, `spi_reset_seq`) | 006, 007, 008, 016, 017, 018, 021, 022, 028 |
+| `xz_test` (`spi_xz`) | 029 |
 | `rand_check.py` | 025 |
 
-25 of 27 requirements are verified; REQ-SPI-026 and REQ-SPI-027 are not
-(behaviour deliberately outside the model).
+27 of 29 requirements are verified; REQ-SPI-026 and REQ-SPI-027 are not
+(behaviour deliberately outside the model). REQ-SPI-029 is verified on
+ModelSim only (Verilator is 2-state).
