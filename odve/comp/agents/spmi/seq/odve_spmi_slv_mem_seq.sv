@@ -2,8 +2,9 @@
 // (cfg.slv_mode == ODVE_SPMI_SLV_SEQ): waits for each request the slave
 // driver drops into the sequencer's req_fifo and answers it - a read with
 // data from its registers (the power state at nregs, NRF beyond), a write or
-// PM command by updating them and answering ACK. Never ends: start it in a
-// fork from the test, without an objection.
+// PM command by updating them and answering ACK. A bus reset reaches it as a
+// request with bus_reset set (kind Reset): registers cleared, power state
+// ACTIVE (the Reset command itself gives STARTUP). Never ends: start it in a fork from the test, without an objection.
 class odve_spmi_slv_mem_seq extends uvm_sequence #(odve_spmi_item);
     `uvm_object_utils(odve_spmi_slv_mem_seq)
     `uvm_declare_p_sequencer(odve_spmi_slv_sqr)
@@ -12,6 +13,7 @@ class odve_spmi_slv_mem_seq extends uvm_sequence #(odve_spmi_item);
     bit [7:0]      mem [int unsigned];
     odve_spmi_pm_e pm = ODVE_SPMI_ACTIVE;
     int unsigned   n_resp = 0;
+    int unsigned   n_rst  = 0;    // bus resets (requests with bus_reset set)
 
     function new(string name = "odve_spmi_slv_mem_seq");
         super.new(name);
@@ -39,7 +41,7 @@ class odve_spmi_slv_mem_seq extends uvm_sequence #(odve_spmi_item);
                 ODVE_SPMI_REG0_WR: mem[0] = {1'b0, req.data[0][6:0]};
                 ODVE_SPMI_RESET: begin
                     mem.delete();
-                    pm = ODVE_SPMI_ACTIVE;
+                    pm = req.bus_reset ? ODVE_SPMI_ACTIVE : ODVE_SPMI_STARTUP;
                 end
                 ODVE_SPMI_SLEEP:    pm = ODVE_SPMI_SLEEPING;
                 ODVE_SPMI_SHUTDOWN: pm = ODVE_SPMI_SHUTDOWN_ST;
@@ -50,6 +52,7 @@ class odve_spmi_slv_mem_seq extends uvm_sequence #(odve_spmi_item);
                         if (a < nregs) mem[a] = req.data[i];
                     end
             endcase
+            if (req.bus_reset) n_rst++;
             n_resp++;
             start_item(rsp);
             finish_item(rsp);

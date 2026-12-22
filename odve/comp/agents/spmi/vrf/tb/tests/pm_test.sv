@@ -1,6 +1,7 @@
 // Power-management commands: Sleep, Shutdown, Wakeup and Reset to each
 // slave, each followed by a read of its power-state register (0x40); Reset
-// must also clear the registers written before it, the other slave must
+// must also clear the registers written before it and leave the slave in
+// STARTUP (Wakeup then gives ACTIVE), the other slave must
 // keep its state and registers. Then a random mix of every command. Every
 // PM command must be ACKed (scoreboard), the master must see the ACK too.
 // REQ-SPMI-050..054.
@@ -28,7 +29,9 @@ class pm_test extends base_test;
             end
             pmc.push_back(d.add(ODVE_SPMI_RESET, r.sids[k], 16'h0000, 0));
             void'(d.add(ODVE_SPMI_EXT_RD, r.sids[k], 16'h0000, 16));   // cleared
-            void'(d.add(ODVE_SPMI_EXT_RD, r.sids[k], 16'h0040, 1));    // ACTIVE
+            void'(d.add(ODVE_SPMI_EXT_RD, r.sids[k], 16'h0040, 1));    // STARTUP
+            pmc.push_back(d.add(ODVE_SPMI_WAKEUP, r.sids[k], 16'h0000, 0));
+            void'(d.add(ODVE_SPMI_EXT_RD, r.sids[k], 16'h0040, 1));    // ACTIVE again
         end
         void'(d.add(ODVE_SPMI_EXT_RD, r.sids[0], 16'h0038, 9));        // the other slave untouched
         run_seq(d);

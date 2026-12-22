@@ -9,7 +9,7 @@ sources were silent. "Verified by" names what actually runs in `submit`
 coverpoints of `odve_rffe_cg`.
 
 The monitor's checks and the scoreboard run in **every** submit test, on
-every sequence; "all" below means all 21 runs.
+every sequence; "all" below means all 25 runs.
 
 ## Bus, frames, timing
 
@@ -45,7 +45,7 @@ every sequence; "all" below means all 21 runs.
 | REQ-RFFE-021 | A slave answers only its own USID (and 0 for writes): the second RTL slave (USID A) is on the bus in every test. | 4.1, R3 | scoreboard per-USID model, all tests |
 | REQ-RFFE-022 | A read frame from an unimplemented register, an absent USID or after a request the slave ignored is a No Response Frame: all nine bits 0, not a parity error. | 5, R2, R3 | `nrf_test` (rffe_nrf, rffe_nrf_mem), `extl_test`, `boundary_test`, `par_err_test`; scoreboard NRF check; `cp_nrf` |
 | REQ-RFFE-023 | The master agent returns the read data and the NRF mask of every read to its sequence. | - | scoreboard: every read the master driver returns (`done_port`) is compared with the monitor's independent sample of the same read - all; `nrf_test` (checks the master's items) |
-| REQ-RFFE-024 | Half-speed read: with `cfg.half_speed_read` the master clocks every read data bit at twice the command period and samples it on the next rising edge; slaves and monitor handle it, the monitor reports it. | 3, R4; exact 2x ratio = assumption | monitor: every data bit period against P and 2*P (`cfg.rate_tol_pct`), the turnaround and slave BPC excluded - a read is half speed only when all its bits are at 2*P, anything else is an irregular clock (UVM_ERROR); half-speed bits taken at the next rising edge and checked against the falling-edge value; scoreboard: those bytes = the bytes the master returned. `half_speed_test` (rffe_hs, rffe_hs_seq): every read seen at half speed, data checked; `hs_rate_test` (rffe_hs_rate, rffe_hs_rate_mem): 1.25x, 1.5x, 3x, alternating 2x/1x and one slow last bit injected (`item.inj_rd_per`, `inj_rd_mix`), 12 irregular reads injected = 12 counted, only the 5 clean 2x reads reported as half speed; `cp_half` |
+| REQ-RFFE-024 | Half-speed read: with `cfg.half_speed_read` the master clocks every read data bit at twice the command period and samples it at the falling edge (as at full speed; sRead's rising-edge sampling is not modelled); slaves and monitor handle it, the monitor reports it. | 3, R8, R9; exact 2x ratio = assumption | monitor: every data bit period against P and 2*P (`cfg.rate_tol_pct`), the turnaround and slave BPC excluded - a read is half speed only when all its bits are at 2*P, anything else is an irregular clock (UVM_ERROR); scoreboard: the bytes the monitor sampled = the bytes the master returned. `half_speed_test` (rffe_hs, rffe_hs_seq): every read seen at half speed, data checked; `hs_rate_test` (rffe_hs_rate, rffe_hs_rate_mem): 1.25x, 1.5x, 3x, alternating 2x/1x and one slow last bit injected (`item.inj_rd_per`, `inj_rd_mix`), 12 irregular reads injected = 12 counted, only the 5 clean 2x reads reported as half speed; `cp_half` |
 | REQ-RFFE-025 | A read addressed to the broadcast USID 0 is ignored by the slaves and reported by the monitor. | 4.1 (assumption) | **not verified** - the master's sequences never generate it and no negative test exists; the RTL slave's `hit` term and the monitor check are in the code but unexercised |
 
 ## Errors
@@ -66,6 +66,16 @@ every sequence; "all" below means all 21 runs.
 | REQ-RFFE-041 | The slave agent in SEQ mode (requests to a responding sequence, `odve_rffe_slv_mem_seq`) behaves like the RTL slave. | - | `rffe_rand_seq`, `rffe_bcast_seq`, `rffe_par_seq`, `rffe_hs_seq` |
 | REQ-RFFE-042 | Values are random only through `odve_rand` streams (same values on both simulators for one seed). | odve rules | `rand_check.py odve/comp/agents/rffe` exit 0 (not a submit run) |
 | REQ-RFFE-050 | Functional coverage: `odve_rffe_cg` sampled by the monitor once per complete sequence. | - | `./regress.py submit -cov` (see README for the figure) |
+
+## Bus reset, X/Z
+
+| ID | Requirement | Spec | Verified by |
+| --- | --- | --- | --- |
+| REQ-RFFE-060 | `rst_n` (VIO reset) low returns every slave (RTL, slave agent MEM and SEQ mode) to registers 0 from any phase of a sequence and releases SDATA. | 5 "Bus reset", R8, R9 | `reset_test` x3 (rffe_reset, _mem, _seq): after each of 10 resets every register of both slaves is read back - the test checks 0, the scoreboard checks against its reset model |
+| REQ-RFFE-061 | The master driver abandons the item cut short by a reset, returns it with `bus_reset` set, does not send it on `done_port`, and continues after the reset. | 5 "Bus reset" | `reset_test`: every target item comes back with `bus_reset`; the scoreboard's master/monitor read pairing must not pair it (`n_cmp` unchanged) |
+| REQ-RFFE-062 | The monitor discards a sequence cut short by a reset without a protocol error (read clock included), counts it, and reports the reset on `rst_port` after any completed sequence. | 5 "Bus reset" | `reset_test`: resets aimed (via `mon.ph`) at the command frame (unicast and broadcast), address frames, write data, the master bus park (end of write, read turnaround), read data at full and half speed and the slave bus park, plus one between sequences: `n_rst` = 10, `n_rst_discard` = 9, `rst_ph` = the aimed phase; any protocol error fails the run |
+| REQ-RFFE-063 | The scoreboard returns to the reset values and drops unpaired reads on every reset. | 5 "Bus reset" | `reset_test`: `scb.n_rst` +1 per reset, both pairing queues empty after it |
+| REQ-RFFE-064 | The monitor reports an X/Z on SCLK, SDATA or an enable out of reset (`RFFE_X`) before converting to 2-state. | 5 "X/Z" | `x_test` (rffe_x): 4 SDATA + 4 SCLK one-clock X injections, detected count must equal 8 (ModelSim); skipped on Verilator (2-state) - **verified on ModelSim only** |
 
 ## Traceability: requirement -> submit runs
 
@@ -89,7 +99,12 @@ every sequence; "all" below means all 21 runs.
 | 040 | | | | x (_mem) | | x (_mem) | x (_mem) | | x (_mem) | | x (_mem) |
 | 041 | | | | | x (_seq) | x (_seq) | | x (_seq) | x (_seq) | x (_seq) | |
 
-Summary: 31 requirements. 29 verified (27 by submit runs, REQ-RFFE-042 by
+New runs: `rffe_reset`, `rffe_reset_mem`, `rffe_reset_seq` (reset_test)
+verify 060-063 and run the checks of 001-007, 021; `rffe_x` (x_test)
+verifies 064 (ModelSim) and runs 001-007.
+
+Summary: 36 requirements. 34 verified (32 by submit runs - REQ-RFFE-064 on
+ModelSim only, Verilator being 2-state - REQ-RFFE-042 by
 `rand_check.py`, REQ-RFFE-050 by the `-cov` regression), REQ-RFFE-034
 partially (bus park and read clock violations injected; contention, setup,
 frame driver, SSC-inside and unsupported codes not), REQ-RFFE-025 not

@@ -9,6 +9,15 @@ package odve_rffe_agent_pkg;
     typedef enum { ODVE_RFFE_MASTER, ODVE_RFFE_SLAVE }      odve_rffe_role_e;
     typedef enum { ODVE_RFFE_SLV_MEM, ODVE_RFFE_SLV_SEQ }   odve_rffe_slv_mode_e;   // registers in the driver / in a sequence
 
+    // Where the monitor is in the current command sequence (odve_rffe_mon::ph):
+    // set when it starts waiting for the first bit of that part, so a test
+    // can aim a bus reset at a protocol phase (reset_test).
+    typedef enum { ODVE_RFFE_PH_IDLE, ODVE_RFFE_PH_CMD, ODVE_RFFE_PH_ADDR, ODVE_RFFE_PH_WDATA,
+                   ODVE_RFFE_PH_MPARK,     // the master's bus park (end of a write, read turnaround)
+                   ODVE_RFFE_PH_RDATA,     // the slave's read data frames
+                   ODVE_RFFE_PH_SPARK      // the slave's bus park after read data
+                 } odve_rffe_ph_e;
+
     // Functional coverage of the bus traffic (doc/fcov-plan.md 4.1), sampled
     // by the monitor once per complete command sequence:
     //   kind     odve_rffe_kind_e

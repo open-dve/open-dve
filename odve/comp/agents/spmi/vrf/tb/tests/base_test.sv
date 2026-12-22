@@ -52,4 +52,13 @@ class base_test extends uvm_test;
     task run_seq(uvm_sequence #(odve_spmi_item) seq);
         seq.start(env_o.agt.sqr);
     endtask
+
+    // a bus reset of n TB clocks (top.sv ANDs spmi_if.rst_req into rst_n)
+    task bus_reset(int unsigned n);
+        virtual odve_spmi_if vif = env_o.cfg.vif;
+        vif.rst_req <= 1'b1;
+        repeat (n) @(posedge vif.clk);
+        vif.rst_req <= 1'b0;
+        @(posedge vif.clk);
+    endtask
 endclass : base_test

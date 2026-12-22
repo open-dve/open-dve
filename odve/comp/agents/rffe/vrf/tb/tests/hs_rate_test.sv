@@ -6,7 +6,7 @@
 // equal the number injected, and only the clean half-speed reads may be
 // reported as half speed. Clean reads at both rates run in between; the
 // scoreboard checks every read's data against the model and against the
-// master's own (rising-edge sampled at half speed) data.
+// master's own (falling-edge sampled) data.
 class hs_rate_test extends base_test;
     `uvm_component_utils(hs_rate_test)
 

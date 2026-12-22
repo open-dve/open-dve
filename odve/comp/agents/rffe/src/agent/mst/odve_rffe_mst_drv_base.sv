@@ -10,9 +10,15 @@
 //   read: after the command/address frames the master parks the bus (BPC),
 //         the slave drives the data frames, the slave parks the bus. With
 //         cfg.half_speed_read the read data frames run at half the SCLK
-//         rate and are sampled on the following rising edge.
+//         rate, still sampled at the falling edge (doc/spec.md 3).
 // Read data and the NRF mask are written back into the item, which then goes
 // out on done_port (the scoreboard compares it with what the monitor saw).
+//
+// Bus reset (rst_n low, doc/spec.md "Bus reset"): the item being driven is
+// abandoned at once - SCLK low, SDATA released - and handed back with
+// item_done() and bus_reset set, without going out on done_port (its read
+// data is meaningless; the item is not retried). The next item starts 2 TB
+// clocks after the reset ends; an item fetched during a reset waits for that.
 //
 // Injection knobs of the item (negative tests):
 //   inj_par_frame  invert one frame's parity bit
@@ -90,14 +96,13 @@ class odve_rffe_mst_drv_base extends uvm_driver #(odve_rffe_item);
     endtask
 
     // one SCLK period of `hi` + `lo` TB clocks with the slave driving; the bit
-    // is sampled at the falling edge, or (at_rise) at the next rising edge
-    task rx_bit(int unsigned hi, int unsigned lo, bit at_rise, output bit b);
+    // is sampled at the falling edge (at full and at half speed)
+    task rx_bit(int unsigned hi, int unsigned lo, output bit b);
         vif.sclk <= 1'b1;
         repeat (hi) @(posedge vif.clk);
-        if (!at_rise) b = vif.sdata;
+        b = vif.sdata;
         vif.sclk <= 1'b0;
         repeat (lo) @(posedge vif.clk);
-        if (at_rise) b = vif.sdata;
     endtask
 
     task drive(odve_rffe_item it);
@@ -132,7 +137,7 @@ class odve_rffe_mst_drv_base extends uvm_driver #(odve_rffe_item);
                 int unsigned p = (it.inj_rd_per != 0) ? it.inj_rd_per : nom;
                 if (it.inj_rd_mix == 1)                   p = (k % 2) ? 2 * cfg.sclk_half : 4 * cfg.sclk_half;
                 if (it.inj_rd_mix == 2 && k == int'(nb) - 1) p = 2 * nom;
-                rx_bit(p / 2, p - p / 2, hs, b);
+                rx_bit(p / 2, p - p / 2, b);
                 v = {v[7:0], b};
                 if (k % 9 == 8) begin
                     it.data[k / 9] = v[8:1];
@@ -152,16 +157,38 @@ class odve_rffe_mst_drv_base extends uvm_driver #(odve_rffe_item);
         done_port.write(it);
     endtask
 
-    virtual task run_phase(uvm_phase phase);
+    function void idle();
         vif.sclk       <= 1'b0;
         vif.m_sdata_oe <= 1'b0;
         vif.m_sdata_o  <= 1'b0;
+    endfunction
+
+    task wait_reset_end();
         wait (vif.rst_n === 1'b1);
         repeat (2) @(posedge vif.clk);
+    endtask
+
+    int unsigned n_rst_abort = 0;   // items a bus reset cut short
+
+    virtual task run_phase(uvm_phase phase);
+        idle();
+        wait_reset_end();
         forever begin
             seq_item_port.get_next_item(req);
+            if (vif.rst_n !== 1'b1) wait_reset_end();
             `uvm_info(get_name(), {"drive ", req.convert2string()}, UVM_HIGH)
-            drive(req);
+            fork
+                drive(req);
+                @(negedge vif.rst_n);
+            join_any
+            disable fork;
+            if (vif.rst_n !== 1'b1) begin
+                idle();
+                req.bus_reset = 1;
+                n_rst_abort++;
+                `uvm_info(get_name(), {"bus reset: item abandoned: ", req.convert2string()}, UVM_MEDIUM)
+                wait_reset_end();
+            end
             seq_item_port.item_done();
         end
     endtask

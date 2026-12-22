@@ -5,7 +5,7 @@
 // (the parked 0) otherwise. Writes update the model as an SPMI slave must
 // take them: a bad command or address frame drops the whole sequence, a bad
 // data frame drops itself and the frames after it; registers at and beyond
-// NREG are not written. Reset clears a slave's registers and sets ACTIVE,
+// NREG are not written. Reset clears a slave's registers and sets STARTUP,
 // Sleep / Shutdown / Wakeup set the state. Every read data frame is compared
 // with the model: register data, the power state at NREG, a No Response
 // Frame beyond it, from an absent SID or after a bad command/address frame.
@@ -15,18 +15,23 @@
 // bad address/data frame of a write is driven), a read only with good
 // command and address frames; otherwise the bits are passive (the parked 0
 // held by the bus keeper).
+// A bus reset (the monitor's rst_port) returns the model to the reset values
+// of both slaves - registers 0, power state ACTIVE - which the following
+// reads then check; the sequence the reset cut short was never published.
 `uvm_analysis_imp_decl(_spmi)
+`uvm_analysis_imp_decl(_rst)
 
 class scb extends uvm_component;
     `uvm_component_utils(scb)
 
     uvm_analysis_imp_spmi #(odve_spmi_item, scb) spmi_imp;
+    uvm_analysis_imp_rst  #(odve_spmi_item, scb) rst_imp;
 
     bit [3:0]      sids[$] = '{4'h5, 4'hA};
     int unsigned   nregs   = 64;
     bit [7:0]      model [bit [3:0]][int unsigned];
     odve_spmi_pm_e pm    [bit [3:0]];
-    int unsigned   n_wr = 0, n_rd = 0, n_pm = 0, n_bytes = 0, n_nrf = 0, n_par_err = 0, n_ack = 0, n_nack = 0;
+    int unsigned   n_wr = 0, n_rd = 0, n_pm = 0, n_bytes = 0, n_nrf = 0, n_par_err = 0, n_ack = 0, n_nack = 0, n_rst = 0;
     int            exp_par_err = -1;   // a test injecting parity errors sets the number it sent
 
     function new(string name = "scb", uvm_component parent = null);
@@ -36,6 +41,7 @@ class scb extends uvm_component;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         spmi_imp = new("spmi_imp", this);
+        rst_imp  = new("rst_imp", this);
     endfunction
 
     function bit present(bit [3:0] s);
@@ -47,6 +53,14 @@ class scb extends uvm_component;
         if (a == nregs) return {6'h00, pm.exists(s) ? pm[s] : ODVE_SPMI_ACTIVE};
         if (model.exists(s) && model[s].exists(a)) return model[s][a];
         return 8'h00;
+    endfunction
+
+    // bus reset: every slave back to its reset values
+    function void write_rst(odve_spmi_item tr);
+        n_rst++;
+        model.delete();
+        pm.delete();
+        `uvm_info(get_name(), "bus reset: model back to the reset values", UVM_MEDIUM)
     endfunction
 
     function void write_spmi(odve_spmi_item tr);
@@ -69,7 +83,7 @@ class scb extends uvm_component;
                 ODVE_SPMI_REG0_WR:  model[s][0] = {1'b0, tr.data[0][6:0]};
                 ODVE_SPMI_RESET: begin
                     if (model.exists(s)) model[s].delete();
-                    pm[s] = ODVE_SPMI_ACTIVE;
+                    pm[s] = ODVE_SPMI_STARTUP;
                 end
                 ODVE_SPMI_SLEEP:    pm[s] = ODVE_SPMI_SLEEPING;
                 ODVE_SPMI_SHUTDOWN: pm[s] = ODVE_SPMI_SHUTDOWN_ST;
@@ -97,8 +111,8 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d writes, %0d PM commands (%0d ACK, %0d NACK), %0d reads (%0d data frames, %0d NRF), %0d with a parity error",
-                                        n_wr, n_pm, n_ack, n_nack, n_rd, n_bytes, n_nrf, n_par_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d writes, %0d PM commands (%0d ACK, %0d NACK), %0d reads (%0d data frames, %0d NRF), %0d with a parity error, %0d bus resets",
+                                        n_wr, n_pm, n_ack, n_nack, n_rd, n_bytes, n_nrf, n_par_err, n_rst), UVM_LOW)
         if (n_wr + n_rd + n_pm == 0)
             `uvm_error(get_name(), "no SPMI command sequences observed")
         if (exp_par_err >= 0 && n_par_err != exp_par_err)

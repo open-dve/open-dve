@@ -16,6 +16,12 @@
 //         the parked 0 = NACK) and the slave's bus park cycle.
 // Read data, the NRF mask and the ACK bit are written back into the item.
 //
+// Bus reset (rst_n low, doc/spec.md "Bus reset"): the item being driven is
+// abandoned at once - SCLK low, SDATA released - and handed back with
+// item_done() and bus_reset set (its data / ack are then meaningless; the
+// item is not retried). The next item starts 2 TB clocks after the reset
+// ends; an item fetched during a reset waits for that.
+//
 // Injection knobs of the item (negative tests):
 //   inj_par_frame  invert one frame's parity bit
 //   inj_park       MISSING: the master's bus park cycle is not driven (only
@@ -135,16 +141,38 @@ class odve_spmi_mst_drv_base extends uvm_driver #(odve_spmi_item);
         hwait(cfg.idle_halfs);
     endtask
 
-    virtual task run_phase(uvm_phase phase);
+    function void idle();
         vif.sclk       <= 1'b0;
         vif.m_sdata_oe <= 1'b0;
         vif.m_sdata_o  <= 1'b0;
+    endfunction
+
+    task wait_reset_end();
         wait (vif.rst_n === 1'b1);
         repeat (2) @(posedge vif.clk);
+    endtask
+
+    int unsigned n_rst_abort = 0;   // items a bus reset cut short
+
+    virtual task run_phase(uvm_phase phase);
+        idle();
+        wait_reset_end();
         forever begin
             seq_item_port.get_next_item(req);
+            if (vif.rst_n !== 1'b1) wait_reset_end();
             `uvm_info(get_name(), {"drive ", req.convert2string()}, UVM_HIGH)
-            drive(req);
+            fork
+                drive(req);
+                @(negedge vif.rst_n);
+            join_any
+            disable fork;
+            if (vif.rst_n !== 1'b1) begin
+                idle();
+                req.bus_reset = 1;
+                n_rst_abort++;
+                `uvm_info(get_name(), {"bus reset: item abandoned: ", req.convert2string()}, UVM_MEDIUM)
+                wait_reset_end();
+            end
             seq_item_port.item_done();
         end
     endtask

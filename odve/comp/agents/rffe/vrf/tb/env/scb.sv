@@ -10,9 +10,13 @@
 // when a slave is addressed and took the request (item.slv_drv != 0; an
 // unanswered read is passive: the parked 0 held by the bus keeper). The read
 // data and NRF mask the master driver returns (mst_imp, the receiver's
-// sampling edge: falling, or the next rising edge at half speed) must equal
+// sampling edge: the falling edge, at full and half speed) must equal
 // what the monitor sampled independently, read by read in order.
+// A bus reset (the monitor's rst_port) returns the model to the reset values
+// (every register 0) and drops the reads not paired yet: the master driver
+// does not return an item a reset cut short, and the monitor discarded it.
 `uvm_analysis_imp_decl(_rffe)
+`uvm_analysis_imp_decl(_rst)
 `uvm_analysis_imp_decl(_mst)
 
 class scb extends uvm_component;
@@ -20,13 +24,14 @@ class scb extends uvm_component;
 
     uvm_analysis_imp_rffe #(odve_rffe_item, scb) rffe_imp;
     uvm_analysis_imp_mst  #(odve_rffe_item, scb) mst_imp;
+    uvm_analysis_imp_rst  #(odve_rffe_item, scb) rst_imp;
     odve_rffe_item mon_rd[$], mst_rd[$];   // reads not paired yet
     int unsigned   n_cmp = 0;
 
     bit [3:0]    usids[$] = '{4'h5, 4'hA};
     int unsigned nregs    = 64;
     bit [7:0]    model [bit [3:0]][int unsigned];
-    int unsigned n_wr = 0, n_rd = 0, n_bytes = 0, n_nrf = 0, n_par_err = 0, n_bcast = 0, n_half = 0;
+    int unsigned n_wr = 0, n_rd = 0, n_bytes = 0, n_nrf = 0, n_par_err = 0, n_bcast = 0, n_half = 0, n_rst = 0;
     int          exp_par_err = -1;   // a test injecting parity errors sets the number it sent
 
     function new(string name = "scb", uvm_component parent = null);
@@ -37,6 +42,7 @@ class scb extends uvm_component;
         super.build_phase(phase);
         rffe_imp = new("rffe_imp", this);
         mst_imp  = new("mst_imp", this);
+        rst_imp  = new("rst_imp", this);
     endfunction
 
     function bit present(bit [3:0] u);
@@ -47,6 +53,17 @@ class scb extends uvm_component;
     function bit [7:0] get(bit [3:0] u, int unsigned a);
         if (model.exists(u) && model[u].exists(a)) return model[u][a];
         return 8'h00;
+    endfunction
+
+    // bus reset: both slaves back to their reset values
+    function void write_rst(odve_rffe_item tr);
+        n_rst++;
+        model.delete();
+        if (mon_rd.size() + mst_rd.size() != 0)
+            `uvm_info(get_name(), $sformatf("bus reset: %0d / %0d unpaired monitor / master reads dropped", mon_rd.size(), mst_rd.size()), UVM_MEDIUM)
+        mon_rd.delete();
+        mst_rd.delete();
+        `uvm_info(get_name(), "bus reset: model back to the reset values", UVM_MEDIUM)
     endfunction
 
     function void write_rffe(odve_rffe_item tr);
@@ -110,8 +127,8 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d writes (%0d broadcast), %0d reads (%0d data frames, %0d NRF, %0d half speed, %0d compared with the master), %0d with a parity error",
-                                        n_wr, n_bcast, n_rd, n_bytes, n_nrf, n_half, n_cmp, n_par_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d writes (%0d broadcast), %0d reads (%0d data frames, %0d NRF, %0d half speed, %0d compared with the master), %0d with a parity error, %0d bus resets",
+                                        n_wr, n_bcast, n_rd, n_bytes, n_nrf, n_half, n_cmp, n_par_err, n_rst), UVM_LOW)
         if (mon_rd.size() != 0 || mst_rd.size() != 0)
             `uvm_error(get_name(), $sformatf("%0d reads seen by the monitor and %0d returned by the master were not paired", mon_rd.size(), mst_rd.size()))
         if (n_wr + n_rd == 0)

@@ -7,7 +7,7 @@ sources were silent. "Verified by" names what runs in `submit`
 (`vrf/work/rlist/submit.list`): tests, the monitor's protocol checks
 (`src/agent/mon/odve_spmi_mon.sv`), the scoreboard (`vrf/tb/env/scb.sv`) and
 coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
-**every** submit test on every sequence; "all" means all 18 runs.
+**every** submit test on every sequence; "all" means all 22 runs.
 
 ## Bus, frames, timing
 
@@ -45,16 +45,16 @@ coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
 | REQ-SPMI-023 | The master agent returns read data, NRF mask and the ACK bit to its sequence. | - | `nrf_test` (NRF, NACK on the master's items), `pm_test` (ACK on the master's items) |
 | REQ-SPMI-024 | Every correctly received non-read command to a present SID is ACKed. | 3, S2 | scoreboard ACK check - all; `cp_ack.ack` |
 | REQ-SPMI-025 | A write or PM command to an absent SID sees NACK (nobody drives the ACK bit). | 5, S6 | `nrf_test` (master items + scoreboard); `cp_ack.nack` |
-| REQ-SPMI-026 | The slave's power state is readable at 0x40 (0 ACTIVE, 1 SLEEP, 2 SHUTDOWN), writes to it are ignored. | 4 (model-specific) | `pm_test`, `boundary_test` (burst over 0x40); scoreboard |
+| REQ-SPMI-026 | The slave's power state is readable at 0x40 (0 ACTIVE, 1 SLEEP, 2 SHUTDOWN, 3 STARTUP), writes to it are ignored. | 4 (model-specific) | `pm_test`, `boundary_test` (burst over 0x40); scoreboard |
 
 ## Power management commands
 
 | ID | Requirement | Spec | Verified by |
 | --- | --- | --- | --- |
-| REQ-SPMI-050 | Reset (`0x10`) clears the addressed slave's registers and sets ACTIVE. | 4, S2, S3 (effect: assumption) | `pm_test` x3 (registers read back as 0, state ACTIVE, the other slave untouched); scoreboard |
+| REQ-SPMI-050 | Reset (`0x10`) clears the addressed slave's registers and puts it in STARTUP. | 4, S8 | `pm_test` x3 (registers read back as 0, state STARTUP, the other slave untouched); scoreboard model (a slave that goes to ACTIVE instead fails the 0x40 read) |
 | REQ-SPMI-051 | Sleep (`0x11`) sets SLEEP. | 4, S3 | `pm_test` x3 |
 | REQ-SPMI-052 | Shutdown (`0x12`) sets SHUTDOWN. | 4, S3 | `pm_test` x3 |
-| REQ-SPMI-053 | Wakeup (`0x13`) sets ACTIVE. | 4, S3 | `pm_test` x3 |
+| REQ-SPMI-053 | Wakeup (`0x13`) sets ACTIVE (from SLEEP [S8]; from STARTUP and SHUTDOWN: assumption). | 4, S3, S8 | `pm_test` x3 (also Wakeup after Reset) |
 | REQ-SPMI-054 | Every PM command to a present SID is ACKed; PM commands only affect the addressed slave. | 3, 4 | `pm_test` (master items + scoreboard), `rand_test`, `par_err_test` |
 
 ## Errors
@@ -66,6 +66,16 @@ coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
 | REQ-SPMI-032 | A parity error in a write data frame: it and the following frames dropped, earlier ones written, NACK. | 5 (assumption) | `par_err_test` x3 |
 | REQ-SPMI-033 | The monitor detects every parity error in master frames (count equals the number injected). | 3 | `par_err_test`: `scb.exp_par_err` vs observed |
 | REQ-SPMI-034 | The monitor reports contention, a data change at the sampling edge, a bus park violation (missing, wrong owner, early or late release, non-zero), a wrong driver, an SSC inside a sequence and unsupported command codes. | 5 | **partially verified**: active and silent in every test; the bus park classes are injected by `park_err_test` (counts = injections); contention, setup, a wrong frame driver, an SSC inside a sequence and unsupported codes are not injected |
+
+## Bus reset, X/Z
+
+| ID | Requirement | Spec | Verified by |
+| --- | --- | --- | --- |
+| REQ-SPMI-080 | `rst_n` low returns every slave (RTL, slave agent MEM and SEQ mode) to registers 0 and ACTIVE, from any phase of a sequence, and releases SDATA. | 5 "Bus reset" (model) | `reset_test` x3 (spmi_reset, _mem, _seq): after each of 10 resets every register of both slaves and the power state are read back - the test checks the values are 0, the scoreboard checks them against its reset model |
+| REQ-SPMI-081 | The master driver abandons the item cut short by a reset, returns it with `bus_reset` set and continues with the next item after the reset. | 5 "Bus reset" | `reset_test`: every target item must come back with `bus_reset`, traffic after it is checked by the scoreboard |
+| REQ-SPMI-082 | The monitor discards a sequence cut short by a reset without a protocol error, counts it, and reports the reset on `rst_port` after any completed sequence. | 5 "Bus reset" | `reset_test`: resets aimed (via `mon.ph`) at the command frame, address frames, write data, the master bus park (before ACK and before read data), the read data, the ACK bit and the slave bus park (write and read), plus one between sequences: `n_rst` = 10, `n_rst_discard` = 9, `rst_ph` = the aimed phase each time; any protocol error fails the run |
+| REQ-SPMI-083 | The scoreboard returns to the reset values on every reset. | 5 "Bus reset" | `reset_test`: `scb.n_rst` +1 per reset; reads after it checked against the reset model |
+| REQ-SPMI-084 | The monitor reports an X/Z on SCLK, SDATA or an enable out of reset (`SPMI_X`) before converting to 2-state. | 5 "X/Z" | `x_test` (spmi_x): 4 SDATA + 4 SCLK one-clock X injections, detected count must equal 8 (ModelSim); on Verilator (2-state) the count is skipped (`SKIP` info) - **verified on ModelSim only** |
 
 ## Not modelled
 
@@ -104,9 +114,14 @@ coverpoints of `odve_spmi_cg`. The monitor's checks and the scoreboard run in
 | 040 | | | | x (_mem) | x (_mem) | x (_mem) | | x (_mem) | x (_mem) |
 | 041 | | | | | x (_seq) | x (_seq) | x (_seq) | x (_seq) | |
 | 050-054 | | | | | x | x | | x | |
+
+New runs: `spmi_reset`, `spmi_reset_mem`, `spmi_reset_seq` (reset_test) verify
+080-083 and run the checks of 001-008, 021, 024; `spmi_x` (x_test) verifies
+084 (ModelSim) and runs 001-008.
 | 060, 061 | not verified (not modelled) | | | | | | | | |
 
-Summary: 39 requirements. 36 verified (34 by submit runs, REQ-SPMI-042 by
+Summary: 44 requirements. 41 verified (39 by submit runs - REQ-SPMI-084 on
+ModelSim only, Verilator being 2-state - REQ-SPMI-042 by
 `rand_check.py`, REQ-SPMI-070 by the `-cov` regression), REQ-SPMI-034
 partially (bus park violations injected; contention, setup, frame driver,
 SSC-inside and unsupported codes not), REQ-SPMI-060 and -061 not verified

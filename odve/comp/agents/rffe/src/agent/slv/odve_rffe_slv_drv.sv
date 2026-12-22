@@ -14,6 +14,10 @@
 //                      in - and the response item comes back from the
 //                      responding sequence (seq/odve_rffe_slv_mem_seq.sv):
 //                      read data + nrf_mask, nothing for a write.
+//
+// Bus reset (rst_n low after the power-on reset): SDATA released, the
+// sequence in progress dropped, the registers cleared - in MEM mode here, in
+// SEQ mode by a request with bus_reset set to the responding sequence.
 class odve_rffe_slv_drv extends uvm_driver #(odve_rffe_item);
     `uvm_component_utils(odve_rffe_slv_drv)
 
@@ -27,6 +31,8 @@ class odve_rffe_slv_drv extends uvm_driver #(odve_rffe_item);
     int unsigned   n_req = 0;
 
     st_e           st = S_IDLE;
+    bit            in_rst = 1;           // the power-on reset needs no clearing
+    int unsigned   n_rst = 0;
     bit            sc, sd, sc_q, sd_q, armed, rise, fall;
     bit [12:0]     sh;
     int unsigned   bcnt, acnt, fidx;
@@ -165,14 +171,32 @@ class odve_rffe_slv_drv extends uvm_driver #(odve_rffe_item);
         endcase
     endtask
 
+    task bus_reset();
+        odve_rffe_item r;
+        n_rst++;
+        drive(1'b0, 1'b0);
+        if (cfg.slv_mode == ODVE_RFFE_SLV_MEM) begin
+            mem.delete();
+            `uvm_info(get_name(), "bus reset: registers cleared", UVM_MEDIUM)
+        end else begin
+            r = odve_rffe_item::type_id::create("rst");
+            r.usid      = cfg.usid;
+            r.bus_reset = 1;
+            handle(r);
+        end
+    endtask
+
     virtual task run_phase(uvm_phase phase);
         drive(1'b0, 1'b0);
         forever begin
             @(posedge vif.clk);
             if (vif.rst_n !== 1'b1) begin
                 st = S_IDLE; armed = 0; sc_q = 0; sd_q = 0;
+                if (!in_rst) bus_reset();
+                in_rst = 1;
                 continue;
             end
+            in_rst = 0;
             sc   = (vif.sclk === 1'b1);
             sd   = (vif.sdata === 1'b1);
             rise = sc && !sc_q;

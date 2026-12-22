@@ -20,6 +20,11 @@
 //                      response item comes back from the responding
 //                      sequence (seq/odve_spmi_slv_mem_seq.sv): read data +
 //                      nrf_mask, or `ack` (ANDed with the parity verdict).
+//
+// Bus reset (rst_n low after the power-on reset): SDATA released, the
+// sequence in progress dropped, the registers cleared and the power state
+// ACTIVE - in MEM mode here, in SEQ mode by a request with bus_reset set
+// that the responding sequence answers like the Reset command.
 class odve_spmi_slv_drv extends uvm_driver #(odve_spmi_item);
     `uvm_component_utils(odve_spmi_slv_drv)
 
@@ -34,6 +39,8 @@ class odve_spmi_slv_drv extends uvm_driver #(odve_spmi_item);
     int unsigned   n_req = 0;
 
     st_e           st = S_IDLE;
+    bit            in_rst = 1;           // the power-on reset needs no clearing
+    int unsigned   n_rst = 0;
     bit            sc, sd, sc_q, sd_q, armed, rise, fall;
     bit [12:0]     sh;
     int unsigned   bcnt, acnt, fidx, ngood;
@@ -68,7 +75,7 @@ class odve_spmi_slv_drv extends uvm_driver #(odve_spmi_item);
             ODVE_SPMI_REG0_WR: mem[0] = {1'b0, req.data[0][6:0]};
             ODVE_SPMI_RESET: begin
                 mem.delete();
-                pm = ODVE_SPMI_ACTIVE;
+                pm = ODVE_SPMI_STARTUP;
             end
             ODVE_SPMI_SLEEP:    pm = ODVE_SPMI_SLEEPING;
             ODVE_SPMI_SHUTDOWN: pm = ODVE_SPMI_SHUTDOWN_ST;
@@ -198,14 +205,34 @@ class odve_spmi_slv_drv extends uvm_driver #(odve_spmi_item);
         endcase
     endtask
 
+    task bus_reset();
+        odve_spmi_item r;
+        n_rst++;
+        drive(1'b0, 1'b0);
+        if (cfg.slv_mode == ODVE_SPMI_SLV_MEM) begin
+            mem.delete();
+            pm = ODVE_SPMI_ACTIVE;
+            `uvm_info(get_name(), "bus reset: registers cleared, power state ACTIVE", UVM_MEDIUM)
+        end else begin
+            r = odve_spmi_item::type_id::create("rst");
+            r.kind      = ODVE_SPMI_RESET;
+            r.sid       = cfg.sid;
+            r.bus_reset = 1;
+            handle(r);
+        end
+    endtask
+
     virtual task run_phase(uvm_phase phase);
         drive(1'b0, 1'b0);
         forever begin
             @(posedge vif.clk);
             if (vif.rst_n !== 1'b1) begin
                 st = S_IDLE; armed = 0; sc_q = 0; sd_q = 0;
+                if (!in_rst) bus_reset();
+                in_rst = 1;
                 continue;
             end
+            in_rst = 0;
             sc   = (vif.sclk === 1'b1);
             sd   = (vif.sdata === 1'b1);
             rise = sc && !sc_q;

@@ -23,6 +23,8 @@ package test_pkg;
     `include "hs_rate_test.sv"
     `include "park_err_test.sv"
     `include "rand_test.sv"
+    `include "reset_test.sv"
+    `include "x_test.sv"
 endpackage
 
 `endif

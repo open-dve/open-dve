@@ -47,6 +47,7 @@ class env extends uvm_env;
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.rffe_imp);
+        agt.mon.rst_port.connect(scb_o.rst_imp);
         agt.drv.done_port.connect(scb_o.mst_imp);
     endfunction
 endclass : env

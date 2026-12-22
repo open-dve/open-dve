@@ -31,13 +31,24 @@
 //     before the first data bit and the slave's park cycle run at the
 //     command rate and are not data bit periods) must be the command period
 //     P (full speed) or 2*P (half speed) within cfg.rate_tol_pct, and the
-//     same for every bit of the read; a half-speed bit must not change
-//     between its falling edge and the next rising edge, where a half-speed
-//     receiver samples it (the item then carries the rising-edge values)
+//     same for every bit of the read; at both rates the bit is taken at the
+//     falling edge (rising-edge sampling is the v2.x Synchronous Read, SREAD,
+//     which is not modelled - doc/spec.md 3)
 //   - a parity error in a master frame (cfg.chk_parity) or in read data
 //     (an NRF - all nine bits 0 - is not a parity error)
 //   - a read command addressed to the broadcast USID 0
 //   - an unsupported command code, an SSC inside a sequence
+//   - X/Z (4-state simulators only): SCLK, SDATA and oe_all are checked with
+//     $isunknown at every TB clock out of reset, before they are turned into
+//     2-state bits (id RFFE_X; cfg.chk_x cleared: only counted in n_x)
+//
+// Bus reset (rst_n low, doc/spec.md "Bus reset"): the sequence being
+// collected is discarded - not published, not sampled into coverage, no
+// protocol error - and counted in n_rst_discard; the reset itself goes out
+// on rst_port (an item with bus_reset set, the discarded part if there was
+// one) after any sequence that completed before it, so a scoreboard returns
+// its model to the reset values in the right order. A pending bus park
+// release check is dropped. `ph` tells where in a sequence the monitor is.
 class odve_rffe_mon extends uvm_monitor;
     `uvm_component_utils(odve_rffe_mon)
 
@@ -51,11 +62,17 @@ class odve_rffe_mon extends uvm_monitor;
     } bit_s;
 
     uvm_analysis_port #(odve_rffe_item) item_collected_port;
+    uvm_analysis_port #(odve_rffe_item) rst_port;   // one item (bus_reset = 1) per bus reset
     virtual odve_rffe_if vif;
     odve_rffe_cfg        cfg;
     int unsigned n_seen = 0;
     int unsigned n_park[5];          // bus park violations by odve_rffe_park_e (index 0 unused)
     int unsigned n_rate_err = 0;     // reads with an irregular data clock
+    int unsigned n_x = 0;            // TB clocks with an X/Z on SCLK, SDATA or oe_all (out of reset)
+    int unsigned n_rst = 0;          // bus resets seen (after the power-on reset)
+    int unsigned n_rst_discard = 0;  // sequences a bus reset cut short (discarded)
+    odve_rffe_ph_e ph = ODVE_RFFE_PH_IDLE;
+    odve_rffe_ph_e rst_ph = ODVE_RFFE_PH_IDLE;   // the phase the last bus reset hit
 
     // sampler state
     bit          sc, sc_q, sd, sd_q, armed, rise, fall, ssc_now;
@@ -68,6 +85,10 @@ class odve_rffe_mon extends uvm_monitor;
     bit [3:0]    rel_drv = '0;
     int unsigned rel_t;
     string       rel_who;
+    // reset
+    bit          in_rst = 1;         // rst_n low at the last sample (the power-on reset is not counted)
+    bit          rst_seen = 0;       // a bus reset began, not handled yet
+    odve_rffe_item cur;              // the sequence being collected
 
     `odve_cov_create(odve_rffe_cg)
 
@@ -78,6 +99,7 @@ class odve_rffe_mon extends uvm_monitor;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         item_collected_port = new("item_collected_port", this);
+        rst_port            = new("rst_port", this);
         foreach (n_park[i]) n_park[i] = 0;
     endfunction
 
@@ -99,20 +121,36 @@ class odve_rffe_mon extends uvm_monitor;
         rel_drv = '0;
     endfunction
 
+    // X/Z on the bus, checked on the 4-state values before sample() turns them into bits
+    function void x_check();
+        if (!$isunknown({vif.sclk, vif.sdata, vif.oe_all})) return;
+        n_x++;
+        if (cfg == null || cfg.chk_x)
+            `uvm_error("RFFE_X", $sformatf("%s: X/Z on the bus: SCLK=%b SDATA=%b oe_all=%b", get_full_name(), vif.sclk, vif.sdata, vif.oe_all))
+        else
+            `uvm_info("RFFE_X", $sformatf("(counted) X/Z on the bus: SCLK=%b SDATA=%b oe_all=%b", vif.sclk, vif.sdata, vif.oe_all), UVM_MEDIUM)
+    endfunction
+
     // one TB clock: update the edge / SSC detection and the high-phase driver record
     task sample();
         @(posedge vif.clk);
         sc_q = sc;
         sd_q = sd;
         oe_q = oe;
+        if ($isunknown(vif.rst_n))
+            `uvm_error("RFFE_X", $sformatf("%s: rst_n is %b", get_full_name(), vif.rst_n))
+        if (vif.rst_n === 1'b1) x_check();
         sc   = (vif.sclk === 1'b1);
         sd   = (vif.sdata === 1'b1);
         oe   = vif.oe_all;
         t++;
         if (vif.rst_n !== 1'b1) begin
+            if (!in_rst) rst_seen = 1;
+            in_rst = 1;
             armed = 0; rise = 0; fall = 0; ssc_now = 0; rel_drv = '0;
             return;
         end
+        in_rst = 0;
         if ($countones(oe) > 1)
             `uvm_error(get_name(), $sformatf("SDATA contention: drivers %b enabled at once", oe))
         rise    = sc && !sc_q;
@@ -138,12 +176,12 @@ class odve_rffe_mon extends uvm_monitor;
         if (rel_drv != 0 && t >= rel_t) rel_check();
     endtask
 
-    // next bit (sampled at the SCLK falling edge); abort = an SSC came first
+    // next bit (sampled at the SCLK falling edge); abort = an SSC or a bus reset came first
     task get_bit(output bit_s r, output bit abort);
         abort = 0;
         forever begin
             sample();
-            if (ssc_now) begin abort = 1; return; end
+            if (ssc_now || in_rst) begin abort = 1; return; end
             if (fall) break;
         end
         if (sd != sd_q)
@@ -223,6 +261,8 @@ class odve_rffe_mon extends uvm_monitor;
         bit          perr, nrf;
         int          addr_cls;
 
+        cur = tr;
+        ph  = ODVE_RFFE_PH_CMD;
         get_mframe("command frame", 13, v, t0, t1, abort);
         if (abort) return;
         per_cmd        = t1 - t0;
@@ -235,6 +275,7 @@ class odve_rffe_mon extends uvm_monitor;
         end
         if (tr.is_read() && tr.usid == 4'h0)
             `uvm_error(get_name(), $sformatf("%s addressed to the broadcast USID 0", tr.kind.name()))
+        if (tr.naddr() != 0) ph = ODVE_RFFE_PH_ADDR;
         for (int i = 0; i < int'(tr.naddr()); i++) begin
             get_mframe("address frame", 9, v, t0, tx, abort);
             if (abort) return;
@@ -243,6 +284,7 @@ class odve_rffe_mon extends uvm_monitor;
         end
         if (!tr.is_read()) begin
             if (tr.kind != ODVE_RFFE_REG0_WR) begin
+                ph      = ODVE_RFFE_PH_WDATA;
                 tr.data = new[tr.nbytes];
                 for (int i = 0; i < int'(tr.nbytes); i++) begin
                     get_mframe($sformatf("write data frame %0d", i), 9, v, t0, tx, abort);
@@ -251,6 +293,7 @@ class odve_rffe_mon extends uvm_monitor;
                     if (!(^v[8:0]) && tr.data_par_err_idx < 0) tr.data_par_err_idx = i;
                 end
             end
+            ph = ODVE_RFFE_PH_MPARK;
             get_bpc("master", 4'b0001, bp, abort);
             if (abort) return;
         end else begin
@@ -260,8 +303,10 @@ class odve_rffe_mon extends uvm_monitor;
             int unsigned p, n_full = 0, n_half = 0;
             string       pers = "";
             bit          hs;
+            ph = ODVE_RFFE_PH_MPARK;
             get_bpc("master (read turnaround)", 4'b0001, bp, abort);
             if (abort) return;
+            ph = ODVE_RFFE_PH_RDATA;
             for (int k = 0; k < int'(nb); k++) begin
                 string what = $sformatf("read data frame %0d bit %0d", k / 9, 8 - k % 9);
                 get_bit(r, abort);
@@ -276,6 +321,7 @@ class odve_rffe_mon extends uvm_monitor;
                     chk_owner(what, r, sown);
                 rb.push_back(r);
             end
+            ph = ODVE_RFFE_PH_SPARK;
             get_bpc("slave", sown, bp, abort);
             if (abort) return;
             // data bit periods: from each data bit's rising edge to the next one (the slave's park cycle ends the last)
@@ -296,15 +342,6 @@ class odve_rffe_mon extends uvm_monitor;
                     `uvm_info(get_name(), $sformatf("(counted) irregular read data clock: periods%s%s, command period %0d",
                                                     pers, (nb > 24) ? " ..." : "", per_cmd), UVM_MEDIUM)
             end
-            // a half-speed receiver samples each bit at the rising edge that ends it
-            if (hs)
-                foreach (rb[k]) begin
-                    bit b_re = (k + 1 < rb.size()) ? rb[k + 1].b_rise : bp.b_rise;
-                    if (b_re != rb[k].b)
-                        `uvm_error(get_name(), $sformatf("half-speed read data frame %0d bit %0d: %0b at the falling edge, %0b at the next rising edge (its sampling edge)",
-                                                         k / 9, 8 - k % 9, rb[k].b, b_re))
-                    rb[k].b = b_re;
-                end
             tr.data = new[tr.nbytes];
             for (int i = 0; i < int'(tr.nbytes); i++) begin
                 bit [8:0] f;
@@ -315,6 +352,8 @@ class odve_rffe_mon extends uvm_monitor;
             end
         end
         settle();
+        ph  = ODVE_RFFE_PH_IDLE;
+        cur = null;
 
         perr = tr.cmd_par_err || tr.addr_par_err || tr.data_par_err_idx >= 0;
         if (perr && cfg != null && cfg.chk_parity)
@@ -327,14 +366,42 @@ class odve_rffe_mon extends uvm_monitor;
         item_collected_port.write(tr);
     endtask
 
+    // a bus reset began: drop the sequence it cut short (if any) and tell the subscribers
+    function void on_reset();
+        odve_rffe_item r = cur;
+        n_rst++;
+        if (r != null) begin
+            n_rst_discard++;
+            `uvm_info(get_name(), $sformatf("bus reset in phase %s: sequence discarded (%s)", ph.name(), r.convert2string()), UVM_MEDIUM)
+        end else begin
+            `uvm_info(get_name(), "bus reset between sequences", UVM_MEDIUM)
+            r = odve_rffe_item::type_id::create("rst");
+        end
+        r.bus_reset = 1;
+        rst_ph      = ph;
+        rst_port.write(r);
+        cur      = null;
+        ph       = ODVE_RFFE_PH_IDLE;
+        rst_seen = 0;
+    endfunction
+
     virtual task run_phase(uvm_phase phase);
         bit abort;
         forever begin
-            while (!ssc_now) sample();
+            sample();
+            if (rst_seen) on_reset();
+            if (!ssc_now) continue;
             do begin
                 collect(abort);
-                if (abort) `uvm_error(get_name(), "SSC inside a command sequence: the sequence was aborted")
+                if (rst_seen) begin
+                    on_reset();      // after the sequence, if it completed before the reset
+                    abort = 0;
+                end else if (abort) begin
+                    `uvm_error(get_name(), "SSC inside a command sequence: the sequence was aborted")
+                end
             end while (abort);
+            cur = null;
+            ph  = ODVE_RFFE_PH_IDLE;
         end
     endtask
 
@@ -342,5 +409,7 @@ class odve_rffe_mon extends uvm_monitor;
         if (n_park[1] + n_park[2] + n_park[3] + n_park[4] + n_rate_err != 0)
             `uvm_info(get_name(), $sformatf("bus park violations: %0d missing, %0d wrong owner, %0d early release, %0d late release; %0d irregular read data clocks",
                                             n_park[1], n_park[2], n_park[3], n_park[4], n_rate_err), UVM_LOW)
+        if (n_rst + n_x != 0)
+            `uvm_info(get_name(), $sformatf("%0d bus resets (%0d sequences discarded), %0d X/Z samples", n_rst, n_rst_discard, n_x), UVM_LOW)
     endfunction
 endclass

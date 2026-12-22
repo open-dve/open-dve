@@ -30,6 +30,17 @@
 //   - a parity error in a master frame, a NACK (both cfg.chk_parity), a
 //     parity error in read data (an NRF - all nine bits 0 - is not one)
 //   - an unsupported command code, an SSC inside a sequence
+//   - X/Z (4-state simulators only): SCLK, SDATA and oe_all are checked with
+//     $isunknown at every TB clock out of reset, before they are turned into
+//     2-state bits (id SPMI_X; cfg.chk_x cleared: only counted in n_x)
+//
+// Bus reset (rst_n low, doc/spec.md "Bus reset"): the sequence being
+// collected is discarded - not published, not sampled into coverage, no
+// protocol error - and counted in n_rst_discard; the reset itself goes out
+// on rst_port (an item with bus_reset set, the discarded part if there was
+// one) after any sequence that completed before it, so a scoreboard returns
+// its model to the reset values in the right order. A pending bus park
+// release check is dropped. `ph` tells where in a sequence the monitor is.
 class odve_spmi_mon extends uvm_monitor;
     `uvm_component_utils(odve_spmi_mon)
 
@@ -43,10 +54,16 @@ class odve_spmi_mon extends uvm_monitor;
     } bit_s;
 
     uvm_analysis_port #(odve_spmi_item) item_collected_port;
+    uvm_analysis_port #(odve_spmi_item) rst_port;   // one item (bus_reset = 1) per bus reset
     virtual odve_spmi_if vif;
     odve_spmi_cfg        cfg;
     int unsigned n_seen = 0;
     int unsigned n_park[5];          // bus park violations by odve_spmi_park_e (index 0 unused)
+    int unsigned n_x = 0;            // TB clocks with an X/Z on SCLK, SDATA or oe_all (out of reset)
+    int unsigned n_rst = 0;          // bus resets seen (after the power-on reset)
+    int unsigned n_rst_discard = 0;  // sequences a bus reset cut short (discarded)
+    odve_spmi_ph_e ph = ODVE_SPMI_PH_IDLE;
+    odve_spmi_ph_e rst_ph = ODVE_SPMI_PH_IDLE;   // the phase the last bus reset hit
 
     // sampler state
     bit          sc, sc_q, sd, sd_q, armed, rise, fall, ssc_now;
@@ -59,6 +76,10 @@ class odve_spmi_mon extends uvm_monitor;
     bit [3:0]    rel_drv = '0;
     int unsigned rel_t;
     string       rel_who;
+    // reset
+    bit          in_rst = 1;         // rst_n low at the last sample (the power-on reset is not counted)
+    bit          rst_seen = 0;       // a bus reset began, not handled yet
+    odve_spmi_item cur;              // the sequence being collected
 
     `odve_cov_create(odve_spmi_cg)
 
@@ -69,6 +90,7 @@ class odve_spmi_mon extends uvm_monitor;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         item_collected_port = new("item_collected_port", this);
+        rst_port            = new("rst_port", this);
         foreach (n_park[i]) n_park[i] = 0;
     endfunction
 
@@ -90,20 +112,36 @@ class odve_spmi_mon extends uvm_monitor;
         rel_drv = '0;
     endfunction
 
+    // X/Z on the bus, checked on the 4-state values before sample() turns them into bits
+    function void x_check();
+        if (!$isunknown({vif.sclk, vif.sdata, vif.oe_all})) return;
+        n_x++;
+        if (cfg == null || cfg.chk_x)
+            `uvm_error("SPMI_X", $sformatf("%s: X/Z on the bus: SCLK=%b SDATA=%b oe_all=%b", get_full_name(), vif.sclk, vif.sdata, vif.oe_all))
+        else
+            `uvm_info("SPMI_X", $sformatf("(counted) X/Z on the bus: SCLK=%b SDATA=%b oe_all=%b", vif.sclk, vif.sdata, vif.oe_all), UVM_MEDIUM)
+    endfunction
+
     // one TB clock: update the edge / SSC detection and the high-phase driver record
     task sample();
         @(posedge vif.clk);
         sc_q = sc;
         sd_q = sd;
         oe_q = oe;
+        if ($isunknown(vif.rst_n))
+            `uvm_error("SPMI_X", $sformatf("%s: rst_n is %b", get_full_name(), vif.rst_n))
+        if (vif.rst_n === 1'b1) x_check();
         sc   = (vif.sclk === 1'b1);
         sd   = (vif.sdata === 1'b1);
         oe   = vif.oe_all;
         t++;
         if (vif.rst_n !== 1'b1) begin
+            if (!in_rst) rst_seen = 1;
+            in_rst = 1;
             armed = 0; rise = 0; fall = 0; ssc_now = 0; rel_drv = '0;
             return;
         end
+        in_rst = 0;
         if ($countones(oe) > 1)
             `uvm_error(get_name(), $sformatf("SDATA contention: drivers %b enabled at once", oe))
         rise    = sc && !sc_q;
@@ -129,12 +167,12 @@ class odve_spmi_mon extends uvm_monitor;
         if (rel_drv != 0 && t >= rel_t) rel_check();
     endtask
 
-    // next bit (sampled at the SCLK falling edge); abort = an SSC came first
+    // next bit (sampled at the SCLK falling edge); abort = an SSC or a bus reset came first
     task get_bit(output bit_s r, output bit abort);
         abort = 0;
         forever begin
             sample();
-            if (ssc_now) begin abort = 1; return; end
+            if (ssc_now || in_rst) begin abort = 1; return; end
             if (fall) break;
         end
         if (sd != sd_q)
@@ -217,6 +255,7 @@ class odve_spmi_mon extends uvm_monitor;
                 chk_owner(w, r, sown);
             bits = {bits[142:0], r.b};
         end
+        ph = ODVE_SPMI_PH_SPARK;
         get_bpc("slave", sown, bp, abort);
     endtask
 
@@ -231,6 +270,8 @@ class odve_spmi_mon extends uvm_monitor;
         bit          perr, nrf;
         int          addr_cls;
 
+        cur = tr;
+        ph  = ODVE_SPMI_PH_CMD;
         get_mframe("command frame", 13, v, t0, t1, abort);
         if (abort) return;
         tr.sid         = v[12:9];
@@ -240,6 +281,7 @@ class odve_spmi_mon extends uvm_monitor;
             `uvm_error(get_name(), $sformatf("unsupported command 0x%02h (sid %0h)", c, tr.sid))
             return;
         end
+        if (tr.naddr() != 0) ph = ODVE_SPMI_PH_ADDR;
         for (int i = 0; i < int'(tr.naddr()); i++) begin
             get_mframe("address frame", 9, v, t0, t1, abort);
             if (abort) return;
@@ -248,6 +290,7 @@ class odve_spmi_mon extends uvm_monitor;
         end
         if (!tr.is_read()) begin
             if (tr.has_wdata()) begin
+                ph      = ODVE_SPMI_PH_WDATA;
                 tr.data = new[tr.nbytes];
                 for (int i = 0; i < int'(tr.nbytes); i++) begin
                     get_mframe($sformatf("write data frame %0d", i), 9, v, t0, t1, abort);
@@ -256,14 +299,18 @@ class odve_spmi_mon extends uvm_monitor;
                     if (!(^v[8:0]) && tr.data_par_err_idx < 0) tr.data_par_err_idx = i;
                 end
             end
+            ph = ODVE_SPMI_PH_MPARK;
             get_bpc("master", 4'b0001, bp, abort);
             if (abort) return;
+            ph = ODVE_SPMI_PH_ACK;
             get_slave(tr, 1, "ACK/NACK", sb, abort);
             if (abort) return;
             tr.ack = sb[0];
         end else begin
+            ph = ODVE_SPMI_PH_MPARK;
             get_bpc("master (read turnaround)", 4'b0001, bp, abort);
             if (abort) return;
+            ph = ODVE_SPMI_PH_RDATA;
             get_slave(tr, 9 * tr.nbytes, "read data", sb, abort);
             if (abort) return;
             tr.data = new[tr.nbytes];
@@ -275,6 +322,8 @@ class odve_spmi_mon extends uvm_monitor;
             end
         end
         settle();
+        ph  = ODVE_SPMI_PH_IDLE;
+        cur = null;
 
         perr = tr.cmd_par_err || tr.addr_par_err || tr.data_par_err_idx >= 0;
         if (cfg != null && cfg.chk_parity) begin
@@ -289,14 +338,42 @@ class odve_spmi_mon extends uvm_monitor;
         item_collected_port.write(tr);
     endtask
 
+    // a bus reset began: drop the sequence it cut short (if any) and tell the subscribers
+    function void on_reset();
+        odve_spmi_item r = cur;
+        n_rst++;
+        if (r != null) begin
+            n_rst_discard++;
+            `uvm_info(get_name(), $sformatf("bus reset in phase %s: sequence discarded (%s)", ph.name(), r.convert2string()), UVM_MEDIUM)
+        end else begin
+            `uvm_info(get_name(), "bus reset between sequences", UVM_MEDIUM)
+            r = odve_spmi_item::type_id::create("rst");
+        end
+        r.bus_reset = 1;
+        rst_ph      = ph;
+        rst_port.write(r);
+        cur      = null;
+        ph       = ODVE_SPMI_PH_IDLE;
+        rst_seen = 0;
+    endfunction
+
     virtual task run_phase(uvm_phase phase);
         bit abort;
         forever begin
-            while (!ssc_now) sample();
+            sample();
+            if (rst_seen) on_reset();
+            if (!ssc_now) continue;
             do begin
                 collect(abort);
-                if (abort) `uvm_error(get_name(), "SSC inside a command sequence: the sequence was aborted")
+                if (rst_seen) begin
+                    on_reset();      // after the sequence, if it completed before the reset
+                    abort = 0;
+                end else if (abort) begin
+                    `uvm_error(get_name(), "SSC inside a command sequence: the sequence was aborted")
+                end
             end while (abort);
+            cur = null;
+            ph  = ODVE_SPMI_PH_IDLE;
         end
     endtask
 
@@ -304,5 +381,7 @@ class odve_spmi_mon extends uvm_monitor;
         if (n_park[1] + n_park[2] + n_park[3] + n_park[4] != 0)
             `uvm_info(get_name(), $sformatf("bus park violations: %0d missing, %0d wrong owner, %0d early release, %0d late release",
                                             n_park[1], n_park[2], n_park[3], n_park[4]), UVM_LOW)
+        if (n_rst + n_x != 0)
+            `uvm_info(get_name(), $sformatf("%0d bus resets (%0d sequences discarded), %0d X/Z samples", n_rst, n_rst_discard, n_x), UVM_LOW)
     endfunction
 endclass

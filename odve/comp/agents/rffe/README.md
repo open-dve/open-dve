@@ -42,7 +42,7 @@ against each other and against RTL, on ModelSim and Verilator.
 | `has_mon` | 1 | build the monitor (one per bus) |
 | `sclk_half` | 2 | TB clocks per SCLK half period (>= 2) |
 | `idle_halfs` | 4 | idle half periods between sequences |
-| `half_speed_read` | 0 | read data at half rate, sampled on the next rising edge |
+| `half_speed_read` | 0 | read data at half rate, sampled at the falling edge (SREAD's rising-edge sampling is not modelled) |
 | `usid` | 5 | slave: its USID |
 | `nregs` | 64 | slave MEM mode: implemented registers |
 | `chk_parity` | 1 | monitor: parity errors in master frames are `UVM_ERROR`s (clear when injecting) |
@@ -68,7 +68,14 @@ the master), bus park cycles (missing, wrong owner, early or late release,
 non-zero; `chk_park`), the read data clock (every bit period at P or 2*P,
 the same for the whole read; `chk_rate`), parity errors (master frames:
 `chk_parity`; read data: always), read to USID 0, unsupported command code,
-SSC inside a sequence (doc/spec.md, "Bus park and ownership"). Coverage `odve_rffe_cg`: kind, length, address class, broadcast,
+SSC inside a sequence (doc/spec.md, "Bus park and ownership"), X/Z on SCLK /
+SDATA / an enable out of reset (id `RFFE_X`, `chk_x`; ModelSim only -
+Verilator is 2-state). Bus reset (`rst_n` low): the master driver abandons
+its item and returns it with `bus_reset` set (not on `done_port`), the
+monitor discards the sequence in progress without an error and sends the
+reset on `rst_port`, the slave agent clears its registers (SEQ mode: a
+`bus_reset` request to the responder), the scoreboard returns to the reset
+values and drops unpaired reads (doc/spec.md "Bus reset"). Coverage `odve_rffe_cg`: kind, length, address class, broadcast,
 parity error, NRF, half speed, write/read transitions, kind x parity error.
 
 ## Testbench
@@ -110,15 +117,19 @@ make all run TESTNAME=rand_test VERILATOR=1     # Verilator
 | rffe_rand / rffe_rand_mem / rffe_rand_seq | rand_test | dut / mem / seq | 018, 040, 041 |
 | rffe_park / rffe_park_seq | park_err_test | dut / seq | 006, 007, 034 (bus park injection) |
 | rffe_hs_rate / rffe_hs_rate_mem | hs_rate_test | dut / mem | 024, 034 (read clock injection) |
+| rffe_reset / rffe_reset_mem / rffe_reset_seq | reset_test | dut / mem / seq | 060-063 (bus reset in 6 phases incl. broadcast and half speed + between sequences) |
+| rffe_x | x_test | dut | 064 (X/Z injection; count checked on ModelSim, skipped on Verilator) |
 
 Requirements 001-007 and 021 are checked in every run by the monitor and the
 scoreboard. `mini.list`: `rffe_rand`.
 
 ## Known limitations
 
-- Built from public sources only (spec members-only): command codes are the
-  SPMI ones (Linux), parity-error and NRF handling, wrap-around, the read
-  turnaround and broadcast rules are assumptions - see `doc/spec.md`.
+- Built from public sources only (spec members-only): `doc/spec.md` section 8
+  lists which statements a readable public source confirms and which remain
+  assumptions (the extended/long code ranges, reads to USID 0, wrap-around,
+  parity-error handling, Register 0 bit 7). Synchronous Read (SREAD,
+  rising-edge sampling) is not modelled.
 - Single master; no multi-master / bus ownership, masked write, trigger
   registers, standard registers, interrupts.
 - Cycle-level timing only (SCLK = TB clock / 4 by default); no analog timing.

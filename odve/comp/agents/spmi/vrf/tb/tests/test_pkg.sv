@@ -21,6 +21,8 @@ package test_pkg;
     `include "pm_test.sv"
     `include "park_err_test.sv"
     `include "rand_test.sv"
+    `include "reset_test.sv"
+    `include "x_test.sv"
 endpackage
 
 `endif

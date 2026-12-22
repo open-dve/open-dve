@@ -156,6 +156,13 @@ class odve_rffe_item extends uvm_sequence_item;
         if (rng.chance(inj_pct)) inj_par_frame = int'(rng.urange(nframes_master() - 1));
     endfunction
 
+    // bus reset (doc/spec.md, "Bus reset"): set by the master driver on an
+    // item a reset cut short (the sequence sees it after finish_item; read
+    // data is then meaningless), by the monitor on the item it sends on
+    // rst_port, and by the slave driver on the request that tells a
+    // responding sequence to return its registers to their reset values
+    bit              bus_reset = 0;
+
     function string convert2string();
         string s = $sformatf("%s usid=%0h addr=0x%0h n=%0d", kind.name(), usid, addr, nbytes);
         if (data.size() > 0) begin
@@ -169,6 +176,7 @@ class odve_rffe_item extends uvm_sequence_item;
         if (data_par_err_idx >= 0) s = {s, $sformatf(" DATA_PAR_ERR@%0d", data_par_err_idx)};
         if (half_speed)           s = {s, " HALF_SPEED"};
         if (inj_park != ODVE_RFFE_PARK_OK) s = {s, " inj_park=", inj_park.name()};
+        if (bus_reset)             s = {s, " BUS_RESET"};
         if (inj_rd_per != 0)      s = {s, $sformatf(" inj_rd_per=%0d", inj_rd_per)};
         if (inj_rd_mix != 0)      s = {s, $sformatf(" inj_rd_mix=%0d", inj_rd_mix)};
         return s;
