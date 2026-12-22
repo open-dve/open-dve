@@ -55,6 +55,14 @@ class base_test extends uvm_test;
         seq.start(env_o.agt.sqr);
     endtask
 
+    // Reset in the middle of traffic: rst_n low for `clks` clocks (top.sv).
+    task pulse_reset(int unsigned clks = 6);
+        env_o.vtb.rst_req <= 1'b1;
+        repeat (clks) @(posedge env_o.vtb.clk);
+        env_o.vtb.rst_req <= 1'b0;
+        @(posedge env_o.vtb.clk);
+    endtask
+
     task send_pattern(int unsigned idle_bits = 0);
         odve_uart_pattern_seq seq = odve_uart_pattern_seq::type_id::create("pat");
         seq.idle_bits = idle_bits;

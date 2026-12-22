@@ -15,6 +15,7 @@ ${ODVE}/comp/common/rand/odve_rand_pkg.sv
 -f ${ODVE}/comp/agents/mdio/list/agent.f
 -f ${ODVE}/comp/agents/mdio/list/seq.f
 
+${ODVE}/comp/agents/mdio/vrf/tb/mdio_tb_if.sv
 ${ODVE}/comp/agents/mdio/vrf/tb/env/env_pkg.sv
 ${ODVE}/comp/agents/mdio/vrf/tb/tests/test_pkg.sv
 

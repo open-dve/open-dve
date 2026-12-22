@@ -18,6 +18,10 @@ class odve_mdio_item extends uvm_sequence_item;
     // results: filled in by the master driver (read) and the monitor
     bit              resp;           // a PHY drove TA[0]=0 and the data of a read frame
     int unsigned     n_err;          // monitor: protocol violations found in this frame
+    bit [1:0]        st_raw;         // monitor: ST and OP bits as seen on the line (the
+    bit [1:0]        op_raw;         //   scoreboard decodes these itself, not `kind`)
+    bit              aborted;        // master driver: the bus reset cut this frame short (nothing
+                                     //   after the reset edge was driven; resp/data are not valid)
 
     // user_randomize() knobs
     odve_rand        rng;
@@ -86,6 +90,7 @@ class odve_mdio_item extends uvm_sequence_item;
         idle    = 1;
         ta      = 2'b10;
         resp    = 0;
+        aborted = 0;
     endfunction
 
     function string kind_name();
@@ -103,6 +108,6 @@ class odve_mdio_item extends uvm_sequence_item;
     function string convert2string();
         return $sformatf("%-9s %s=%0d %s=%0d data=0x%04h pre=%0d ta=%02b%s", kind_name(),
                          is_c45() ? "prtad" : "phyad", phyad, is_c45() ? "devad" : "regad", regad,
-                         data, pre_len, ta, is_read() ? (resp ? " resp" : " NO-RESP") : "");
+                         data, pre_len, ta, aborted ? " ABORTED(reset)" : is_read() ? (resp ? " resp" : " NO-RESP") : "");
     endfunction
 endclass

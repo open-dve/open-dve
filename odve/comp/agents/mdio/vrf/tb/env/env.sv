@@ -45,9 +45,8 @@ class env extends uvm_env;
 
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
-        scb_o.model.phyads  = cc_o.addrs;
-        scb_o.model.prtads  = cc_o.addrs;
-        scb_o.model.pre_min = cfg.pre_min;
+        scb_o.vif = cfg.vif;
+        scb_o.ref_m.set_addrs(cc_o.addrs, cfg.pre_min);
         agt.mon.item_collected_port.connect(scb_o.mdio_imp);
     endfunction
 endclass : env

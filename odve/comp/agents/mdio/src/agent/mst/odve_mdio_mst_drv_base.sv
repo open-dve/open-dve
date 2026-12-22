@@ -10,11 +10,20 @@
 // For a read the STA releases MDIO for TA and data; resp = TA[0] seen low.
 // For a write it drives req.ta (10 unless an error is injected) and data.
 // After the frame req.idle more MDC cycles run with MDIO released.
+//
+// Bus reset (rst_n low) during a frame: the frame is abandoned at once (MDIO
+// released, MDC low), the item gets aborted = 1 (resp = 0, read data not
+// valid) and is completed (item_done) once rst_n is high again - the
+// sequence sees it finish and goes on with its next item, which starts
+// with a full preamble. An item that arrives while rst_n is low waits for
+// the end of the reset.
 class odve_mdio_mst_drv_base extends uvm_driver #(odve_mdio_item);
     `uvm_component_utils(odve_mdio_mst_drv_base)
 
     virtual odve_mdio_if vif;
     odve_mdio_cfg        cfg;
+    int unsigned         n_started = 0;   // frames begun (the test can time an event to a frame)
+    int unsigned         n_abort   = 0;   // frames cut short by a bus reset
 
     function new(string name = "odve_mdio_mst_drv_base", uvm_component parent = null);
         super.new(name, parent);
@@ -62,15 +71,44 @@ class odve_mdio_mst_drv_base extends uvm_driver #(odve_mdio_item);
         repeat (req.idle) bit_cycle(1'b0, 1'b1, s);
     endtask
 
-    virtual task run_phase(uvm_phase phase);
+    protected function void release_bus();
         vif.mdc    <= 1'b0;
         vif.sta_oe <= 1'b0;
         vif.sta_o  <= 1'b1;
+    endfunction
+
+    protected task wait_out_of_reset();
         wait (vif.rst_n === 1'b1);
         repeat (2) @(posedge vif.clk);
+    endtask
+
+    // The sequencer handshake is never interrupted: only drive() is killed
+    // by a reset, so get_next_item/item_done always pair up - and only when
+    // the reset comes first (a disabled process can lose a non-blocking
+    // assignment it left pending in this time step, on Verilator).
+    virtual task run_phase(uvm_phase phase);
+        bit done;
+        release_bus();
+        wait_out_of_reset();
         forever begin
             seq_item_port.get_next_item(req);
-            drive(req);
+            if (vif.rst_n !== 1'b1) wait_out_of_reset();
+            req.aborted = 0;
+            done = 0;
+            n_started++;
+            fork
+                begin drive(req); done = 1; end
+            join_none
+            wait (done || vif.rst_n !== 1'b1);
+            if (!done) begin
+                disable fork;
+                req.aborted = 1;
+                req.resp    = 0;
+                n_abort++;
+                release_bus();
+                `uvm_info(get_name(), $sformatf("bus reset: frame abandoned: %s", req.convert2string()), UVM_MEDIUM)
+                wait_out_of_reset();
+            end
             `uvm_info(get_name(), req.convert2string(), UVM_HIGH)
             seq_item_port.item_done();
         end

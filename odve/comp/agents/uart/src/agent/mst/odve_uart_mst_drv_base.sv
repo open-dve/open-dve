@@ -11,6 +11,13 @@
 //   GLITCH  space for glitch_clks clocks (a false start bit), then one bit of mark
 // The receive side of the master is its monitor; rts_n ("I can receive")
 // is driven low after reset and changed by set_rx_ready() from the test.
+//
+// Reset (rst_n low) during an item: the transmission stops at once (txd
+// back to mark), the item gets aborted = 1 and is completed (item_done)
+// once rst_n is high again and one bit time of mark has passed, so every
+// receiver sees the line idle first; the sequence goes on with its next
+// item. rts_n is left as the test set it. An item that arrives while rst_n
+// is low waits for the end of the reset.
 class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
     `uvm_component_utils(odve_uart_mst_drv_base)
 
@@ -18,6 +25,8 @@ class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
     odve_uart_cfg        cfg;
     int unsigned         n_sent      = 0;
     int unsigned         n_cts_stall = 0;   // characters that had to wait for cts_n
+    int unsigned         n_started   = 0;   // items begun (a test can time an event to one)
+    int unsigned         n_abort     = 0;   // items cut short by a reset
 
     function new(string name = "odve_uart_mst_drv_base", uvm_component parent = null);
         super.new(name, parent);
@@ -36,12 +45,38 @@ class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
         vif.rts_n <= 1'b0;
     endfunction
 
-    virtual task run_phase(uvm_phase phase);
+    // one bit of mark after reset: receivers see the line idle first
+    protected task wait_out_of_reset();
         wait (vif.rst_n === 1'b1);
-        repeat (cfg.tx_bit()) @(posedge vif.clk);    // one bit of mark after reset: receivers see the line idle first
+        repeat (cfg.tx_bit()) @(posedge vif.clk);
+    endtask
+
+    // The sequencer handshake is never interrupted: only drive_item() is
+    // killed by a reset, so get_next_item/item_done always pair up. It is
+    // killed only when the reset comes first: a finished drive_item() may
+    // have left a non-blocking assignment pending in this time step (a bad
+    // stop bit with no stop time left ends on `txd <= 1`), which Verilator
+    // drops when the process that made it is disabled.
+    virtual task run_phase(uvm_phase phase);
+        bit done;
+        wait_out_of_reset();
         forever begin
             seq_item_port.get_next_item(req);
-            drive_item(req);
+            if (vif.rst_n !== 1'b1) wait_out_of_reset();
+            req.aborted = 0;
+            done = 0;
+            fork
+                begin drive_item(req); done = 1; end
+            join_none
+            wait (done || vif.rst_n !== 1'b1);
+            if (!done) begin
+                disable fork;
+                req.aborted = 1;
+                n_abort++;
+                vif.txd <= 1'b1;
+                `uvm_info(get_name(), $sformatf("reset: transmission abandoned: %s", req.convert2string()), UVM_MEDIUM)
+                wait_out_of_reset();
+            end
             seq_item_port.item_done();
         end
     endtask
@@ -55,6 +90,7 @@ class odve_uart_mst_drv_base extends uvm_driver #(odve_uart_item);
                     n_cts_stall++;
                     while (vif.cts_n !== 1'b0) @(posedge vif.clk);
                 end
+                n_started++;
                 odve_uart_phy::send(vif, 0, cfg, it, bc);
                 n_sent++;
             end

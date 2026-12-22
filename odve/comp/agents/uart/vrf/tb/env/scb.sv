@@ -5,19 +5,39 @@
 // that was not expected, and nothing on rxd carries an error.
 //
 // Receive FIFO occupancy model (overrun, PC16550D LSR bit 1): the peer
-// stores each good character at its stop-bit sample and frees the entry
-// when it starts sending the echo (the start edge seen on rxd). A good
-// character that arrives while fifo_depth characters are stored is
-// predicted lost: it is not expected back, and with the RTL device an
-// overrun report (st_oe) must come for it. The prediction uses only the
-// monitor's txd/rxd items (t_end of the character, t_start of each echo),
-// not the DUT's reports - except inside a race window of `race` either side
-// of the stop-bit sample, where an echo start may or may not have freed the
-// entry before the peer looked (the monitor cannot see the device's 16x
-// tick phase): there the device's st_oe decides; with the slave agent
-// (no status pins) the character is then expected back. A character is
-// decided once every echo that started before it plus the window is known:
-// an echo started later has been seen, or 14 bit times have passed.
+// stores each good character at its stop-bit sample E and frees an entry
+// at the clock edge P it drives the start bit of an echo. A good character
+// that arrives while fifo_depth characters are stored is predicted lost: it
+// is not expected back, and with the RTL device an overrun report (st_oe)
+// must come for it. The prediction uses only the monitor's items (t_start
+// of the character on txd, t_start of each echo on rxd) and the peer's
+// sampling rules - never the DUT's reports, so there is no window in which
+// the device decides:
+//   - an echo frees the entry for the character iff P < E: on the same
+//     edge the level read is the one before the free (RTL: the stop-bit
+//     sample reads `count` as registered; slave agent: the same rule, see
+//     odve_uart_slv_drv). The monitor sees a line change one clock after
+//     the edge that drove it, so P = echo t_start - 1 clock and the master
+//     drove the start bit at k = t_start - 1 clock.
+//   - RTL device: rxd passes 2 synchroniser flops, the start bit is seen at
+//     the first 16x tick T at or after k + 3 clocks, the stop bit is sampled
+//     K = 8 + 16 * (data bits + parity + 1) ticks later (8 to the middle of
+//     the start bit, then 16 per bit), so E is in [Emin, Emin + div - 1]
+//     clocks, Emin = t_start + 2 + K * div clocks (div = clocks per tick).
+//     The tick phase is not visible, but it does not matter: an echo start
+//     P is itself a tick edge (the transmitter starts only on a tick), so a
+//     P in [Emin, Emin + div - 1] is the one tick edge there, i.e. P = E. So
+//     the free counts iff P < Emin, i.e. echo t_start <= Emin (t_pop).
+//   - slave agent: it samples the stop bit at the same edge as the monitor
+//     (the same odve_uart_phy::recv), E = t_end; the free counts iff
+//     echo t_start <= t_end (t_pop).
+// A character is decided once every echo that started up to its t_pop is
+// known: an echo started later has been seen, or 14 bit times have passed.
+// With the RTL device the predicted overrun must also be reported at the
+// right time: st_valid/st_oe one clock after E, so within [Emin + 1,
+// Emin + div] clocks. Boundary cases are counted: n_edge_lost (an echo
+// started on the very edge of the stop-bit sample, the character lost) and
+// n_edge_kept (an echo started one tick before it, the character kept).
 //
 // With the RTL device (check_status) its status pins are checked too: each
 // errored character must be reported once with the same flags (pe / fe / bi
@@ -31,6 +51,7 @@ class scb_rec;
     bit [7:0] data;      // TX: expected echo
     time      t;
     bit       pe, fe, bi, oe;
+    time      t_pop;     // FIFO model: an echo started (monitor time) at or before this freed an entry in time
     bit       decided;   // FIFO model: stored or lost decided
     bit       dropped;   // lost (overrun): not expected back
 endclass
@@ -51,12 +72,14 @@ class scb extends uvm_component;
     scb_rec      ovr_q[$];      // predicted overruns waiting for the DUT's st_oe
     time         rx_start[$];   // start edges of the echoes on rxd (= FIFO pops), in order
     int unsigned n_acc = 0;     // characters the FIFO model has stored
-    time         tol = 0, race = 0, clk_per = 0;
+    time         tol = 0, clk_per = 0;
 
     int unsigned n_tx = 0, n_tx_ok = 0, n_pe = 0, n_fe = 0, n_brk = 0;
     int unsigned n_rx = 0, n_echo = 0, n_oe = 0, n_st = 0;
     int unsigned n_st_pe = 0, n_st_fe = 0, n_st_bi = 0;   // DUT reports per flag
     int unsigned n_ovr = 0;                               // overruns the FIFO model predicted
+    int unsigned n_edge_lost = 0, n_edge_kept = 0;        // FIFO model boundary cases (see above)
+    int unsigned n_reset = 0, n_flushed = 0;              // resets, expectations flushed by them
 
     function new(string name = "scb", uvm_component parent = null);
         super.new(name, parent);
@@ -90,6 +113,10 @@ class scb extends uvm_component;
             end else begin
                 n_tx_ok++;
                 r.data = ~tr.data & odve_uart_mask(tr.data_bits);
+                if (check_status)
+                    r.t_pop = tr.t_start + (2 + (8 + 16 * (tr.data_bits + ((tr.parity != ODVE_UART_PAR_NONE) ? 1 : 0) + 1)) * vtb.div) * clk_per;
+                else
+                    r.t_pop = tr.t_end;
                 exp_q.push_back(r);
             end
             pair_status();
@@ -100,10 +127,12 @@ class scb extends uvm_component;
             rx_start.push_back(tr.t_start);
             decide(0);
             while (exp_q.size() > 0 && exp_q[0].dropped) void'(exp_q.pop_front());
-            // the echo of the oldest stored character: it was not lost
-            if (exp_q.size() > 0 && !exp_q[0].decided) decide(1, 1);
-            while (exp_q.size() > 0 && exp_q[0].dropped) void'(exp_q.pop_front());
-            if (exp_q.size() == 0) begin
+            if (exp_q.size() > 0 && !exp_q[0].decided) begin
+                // an echo that started before the oldest waiting character
+                // was even stored cannot be its echo
+                `uvm_error(get_name(), $sformatf("character from the peer before any stored character to echo (oldest waiting one: t_pop %0t): %s",
+                                                 exp_q[0].t_pop, tr.convert2string()))
+            end else if (exp_q.size() == 0) begin
                 `uvm_error(get_name(), $sformatf("unexpected character from the peer: %s", tr.convert2string()))
             end else begin
                 scb_rec e = exp_q.pop_front();
@@ -120,49 +149,70 @@ class scb extends uvm_component;
         return (a > b) ? (a - b <= tol) : (b - a <= tol);
     endfunction
 
-    // echo start edges before time t
-    function int unsigned pops_before(time t);
+    // echo start edges at or before time t (monitor time)
+    function int unsigned pops_upto(time t);
         int unsigned n = 0;
-        foreach (rx_start[i]) if (rx_start[i] < t) n++;
+        foreach (rx_start[i]) if (rx_start[i] <= t) n++;
         return n;
     endfunction
 
+    function bit pop_in(time lo, time hi);   // an echo start in (lo, hi]
+        foreach (rx_start[i]) if (rx_start[i] > lo && rx_start[i] <= hi) return 1;
+        return 0;
+    endfunction
+
+    // clocks per receiver sample step of the peer: a 16x tick (RTL) or a clock (agent)
+    function time tick();
+        return (check_status ? time'(vtb.div) : 1) * clk_per;
+    endfunction
+
     // FIFO model: decide, oldest first, whether each good txd character was
-    // stored or lost. now: decide now (end of test); n_max: at most that many.
-    function void decide(bit now, int n_max = -1);
-        time wait_t;
+    // stored or lost. now: decide now (end of test).
+    function void decide(bit now);
+        time wait_t = 14 * cfg.bit_clks * clk_per;
         foreach (exp_q[i]) begin
             scb_rec r = exp_q[i];
-            int     lo, hi;
+            int     occ;
             bit     ovr;
             if (r.decided) continue;
-            if (n_max == 0) break;
-            wait_t = 14 * cfg.bit_clks * clk_per;
-            if (!now && !(rx_start.size() > 0 && rx_start[$] > r.t + race) && !($time > r.t + wait_t))
-                break;                                    // an echo may still be unknown
-            hi  = int'(n_acc) - int'(pops_before(r.t > race ? r.t - race : 0));   // fewest pops counted
-            lo  = int'(n_acc) - int'(pops_before(r.t + race + 1));                // most pops counted
-            if (hi < int'(fifo_depth))      ovr = 0;      // room, whatever the race
-            else if (lo >= int'(fifo_depth)) ovr = 1;     // full, whatever the race
-            else begin                                    // race: the device's report decides
-                ovr = 0;
-                foreach (st_q[k]) if (st_q[k].oe && near(st_q[k].t, r.t)) ovr = 1;
-                `uvm_info(get_name(), $sformatf("FIFO model: echo start within %0t of the character at %0t, overrun decided by the %s (%0b)",
-                                                race, r.t, check_status ? "device's report" : "default", ovr), UVM_MEDIUM)
-            end
+            if (!now && !(rx_start.size() > 0 && rx_start[$] > r.t_pop) && !($time > r.t_pop + wait_t))
+                break;                                    // an echo up to t_pop may still be unknown
+            occ = int'(n_acc) - int'(pops_upto(r.t_pop));
+            ovr = occ >= int'(fifo_depth);
+            if (ovr && pop_in(r.t_pop, r.t_pop + tick()))                                       n_edge_lost++;
+            if (!ovr && occ == int'(fifo_depth) - 1 && pop_in(r.t_pop - tick(), r.t_pop))         n_edge_kept++;
             r.decided = 1;
-            if (n_max > 0) n_max--;
             if (ovr) begin
                 r.dropped = 1;
                 n_ovr++;
+                `uvm_info(get_name(), $sformatf("FIFO model: character (t_pop %0t) finds the %0d-entry FIFO full: lost", r.t_pop, fifo_depth), UVM_MEDIUM)
                 if (!expect_oe)
-                    `uvm_error(get_name(), $sformatf("FIFO model: character at %0t finds the %0d-entry FIFO full (overrun) in a test that expects none", r.t, fifo_depth))
+                    `uvm_error(get_name(), $sformatf("FIFO model: character (t_pop %0t) finds the %0d-entry FIFO full (overrun) in a test that expects none", r.t_pop, fifo_depth))
                 if (check_status) ovr_q.push_back(r);
             end else begin
                 n_acc++;
             end
         end
         pair_status();
+    endfunction
+
+    // the clocks a DUT overrun report for r can come at: one clock after
+    // its stop-bit sample E, E in [t_pop, t_pop + div - 1]
+    function bit oe_time_ok(scb_rec r, time t);
+        return t >= r.t_pop + clk_per && t <= r.t_pop + tick();
+    endfunction
+
+    // Reset: the peer's FIFO is empty, its receiver idle; nothing sent
+    // before is owed any more.
+    function void flush();
+        n_flushed += exp_q.size() + err_q.size() + st_q.size() + ovr_q.size();
+        exp_q.delete();
+        err_q.delete();
+        st_q.delete();
+        ovr_q.delete();
+        rx_start.delete();
+        n_acc = 0;
+        n_reset++;
     endfunction
 
     // Pair DUT status reports with the txd characters they belong to.
@@ -172,17 +222,17 @@ class scb extends uvm_component;
             scb_rec s = st_q[i];
             bit done = 0;
             if (s.oe) begin
-                // a lost character the FIFO model predicted at that time
+                // a lost character the FIFO model predicted, reported at its stop-bit sample
                 for (int j = 0; j < ovr_q.size() && !done; j++)
-                    if (near(ovr_q[j].t, s.t)) begin
+                    if (oe_time_ok(ovr_q[j], s.t)) begin
                         ovr_q.delete(j);
                         done = 1;
                     end
                 if (!done) begin
                     bit undecided = 0;
-                    foreach (exp_q[j]) if (!exp_q[j].decided && near(exp_q[j].t, s.t)) undecided = 1;
+                    foreach (exp_q[j]) if (!exp_q[j].decided && oe_time_ok(exp_q[j], s.t)) undecided = 1;
                     if (!undecided) begin
-                        `uvm_error(get_name(), $sformatf("DUT reported an overrun at %0t that the FIFO model does not predict", s.t))
+                        `uvm_error(get_name(), $sformatf("DUT reported an overrun at %0t that the FIFO model does not predict (at that time)", s.t))
                         done = 1;
                     end
                 end
@@ -218,12 +268,16 @@ class scb extends uvm_component;
         clk_per = $time - t0;
         forever begin
             @(posedge vtb.clk);
+            if (vtb.rst_n !== 1'b1) begin
+                flush();
+                `uvm_info(get_name(), "reset: every expectation flushed (the peer's FIFO is empty)", UVM_MEDIUM)
+                wait (vtb.rst_n === 1'b1);
+                continue;
+            end
             // four bit times either side of the stop-bit sample: far more
-            // than the receivers differ by, far less than a frame
+            // than the receivers differ by, far less than a frame (pairs
+            // parity/framing/break reports with characters)
             tol = 4 * cfg.bit_clks * clk_per;
-            // the device samples on its 16x tick behind a 2-flop synchroniser;
-            // the slave agent samples on the same clock as the monitor
-            race = (check_status ? cfg.bit_clks / 16 + 4 : 2) * clk_per;
             decide(0);
             if (!check_status) continue;
             if (vtb.st_valid === 1'b1) begin
@@ -264,7 +318,7 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("txd: %0d characters (%0d good, %0d parity err, %0d framing err, %0d breaks); rxd: %0d characters, %0d echoes checked; DUT status reports %0d (%0d overrun, %0d pe, %0d fe, %0d bi); FIFO model: %0d overrun(s) predicted",
-                                        n_tx, n_tx_ok, n_pe, n_fe, n_brk, n_rx, n_echo, n_st, n_oe, n_st_pe, n_st_fe, n_st_bi, n_ovr), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("txd: %0d characters (%0d good, %0d parity err, %0d framing err, %0d breaks); rxd: %0d characters, %0d echoes checked; DUT status reports %0d (%0d overrun, %0d pe, %0d fe, %0d bi); FIFO model: %0d overrun(s) predicted, boundary cases %0d lost / %0d kept; %0d reset(s) flushed %0d expectation(s)",
+                                        n_tx, n_tx_ok, n_pe, n_fe, n_brk, n_rx, n_echo, n_st, n_oe, n_st_pe, n_st_fe, n_st_bi, n_ovr, n_edge_lost, n_edge_kept, n_reset, n_flushed), UVM_LOW)
     endfunction
 endclass : scb

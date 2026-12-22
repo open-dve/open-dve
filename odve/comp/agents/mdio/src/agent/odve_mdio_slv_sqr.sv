@@ -5,6 +5,7 @@ class odve_mdio_slv_sqr extends uvm_sequencer #(odve_mdio_item);
     `uvm_component_utils(odve_mdio_slv_sqr)
 
     uvm_tlm_analysis_fifo #(odve_mdio_item) req_fifo;
+    odve_mdio_cfg cfg;      // set by the agent: the responding sequence watches cfg.vif.rst_n
 
     function new(string name = "odve_mdio_slv_sqr", uvm_component parent = null);
         super.new(name, parent);

@@ -1,8 +1,9 @@
 class base_test extends uvm_test;
     `uvm_component_utils(base_test)
 
-    env       env_o;
-    odve_rand rng;
+    env               env_o;
+    odve_rand         rng;
+    virtual mdio_tb_if vtb;
 
     function new(string name = "base_test", uvm_component parent = null);
         super.new(name, parent);
@@ -12,7 +13,17 @@ class base_test extends uvm_test;
         super.build_phase(phase);
         env_o = env::type_id::create("env_o", this);
         rng   = new(get_full_name());
+        if (!uvm_config_db#(virtual mdio_tb_if)::get(this, "", "vtb", vtb))
+            `uvm_fatal(get_name(), "no virtual mdio_tb_if 'vtb' in uvm_config_db (set it from top)")
     endfunction : build_phase
+
+    // Bus reset in the middle of traffic: rst_n low for `clks` clocks (top.sv).
+    task pulse_reset(int unsigned clks = 6);
+        vtb.rst_req <= 1'b1;
+        repeat (clks) @(posedge vtb.clk);
+        vtb.rst_req <= 1'b0;
+        @(posedge vtb.clk);
+    endtask
 
     // With +mdio_slave=seq the slave agent needs a responder: start the
     // register-model sequence in the background before any traffic. It never

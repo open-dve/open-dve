@@ -4,12 +4,18 @@ module top;
     import test_pkg::*;
 
     logic clk   = 1'b0;
-    logic rst_n = 1'b0;
+    logic por_n = 1'b0;
+    logic rst_n;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        por_n = 1'b1;
     end
+
+    // bus reset: power-on, or a test's request in the middle of traffic
+    // (reset_test, through tb_if.rst_req)
+    mdio_tb_if   tb_if   (.clk(clk));
+    assign rst_n = por_n & ~tb_if.rst_req;
 
     odve_mdio_if mdio_if (.clk(clk), .rst_n(rst_n));
 
@@ -50,6 +56,7 @@ module top;
 
     initial begin
         uvm_config_db #(virtual odve_mdio_if)::set(null, "*", "vif", mdio_if);
+        uvm_config_db #(virtual mdio_tb_if)::set(null, "*", "vtb", tb_if);
         run_test("c22_test");
     end
 endmodule
