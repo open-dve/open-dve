@@ -16,6 +16,8 @@ package test_pkg;
     `include "write_test.sv"
     `include "rw_test.sv"
     `include "cov_emu_test.sv"
+    `include "reset_test.sv"
+    `include "xz_test.sv"
 endpackage
 
 `endif

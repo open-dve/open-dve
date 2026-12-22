@@ -246,7 +246,13 @@ in it for inspection — both feed the same internal model object.
 
 `pid bin count`, **non-zero bins only**; `count` is 1 in `COVCNT=1` mode.
 The header carries the test name, run name, seed and simulator — that is
-where per-test attribution comes from. Written by the collector:
+where per-test attribution comes from. (As implemented the counter lines are
+`idx count` and the provenance is one line `# exec <id> seed <n> run <dir>`,
+`-` for an unknown value: `+odve_cov_exec/seed/run`, set by `cov.mk` from
+`ODVE_EXEC_ID`, `SEED` and `RUN_DIR`. `regress.py -cov` merges with
+`--exec <its execution id>`, so a dump an earlier regression left in a run
+dir is skipped, not counted; `make cov` merges every dump as before.)
+Written by the collector:
 
 - at `final` (normal end), and
 - as a **checkpoint every `COVEVERY` samples** (§7). A rewrite in place would

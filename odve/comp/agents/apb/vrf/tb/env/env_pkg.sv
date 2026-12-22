@@ -3,6 +3,7 @@ package env_pkg;
     import uvm_pkg::*;
     import odve_apb_item_pkg::*;
     import odve_apb_agent_pkg::*;
+    import odve_tr_trace_pkg::*;
 
     `include "cc.sv"
     `include "scb.sv"

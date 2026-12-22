@@ -48,7 +48,12 @@ ifeq ($(FCOV),1)
     # is absolute because vlog runs from inside $(COMP_DIR).
     COV_DEFS     = +define+ODVE_FCOV +define+ODVE_COVCNT=$(COVCNT) +incdir+$(CURDIR)/$(COV_DIR)
     # Run (cwd is RUN_DIR on both paths, so the dump lands next to run.log).
-    COV_RUN_OPTS = +odve_cov_dump=cov.dump +odve_cov_test=$(TESTNAME) +odve_cov_every=$(COVEVERY)
+    # The dump header also records the seed, the run dir and - when
+    # regress.py exported ODVE_EXEC_ID - the regression execution it belongs
+    # to, so `covgen.py merge --exec <id>` can leave out a stale dump.
+    COV_RUN_OPTS = +odve_cov_dump=cov.dump +odve_cov_test=$(TESTNAME) +odve_cov_every=$(COVEVERY) \
+                   +odve_cov_seed=$(SEED) +odve_cov_run=$(notdir $(RUN_DIR)) \
+                   $(if $(ODVE_EXEC_ID),+odve_cov_exec=$(ODVE_EXEC_ID))
     COV_ALL_CMD  = acov
 endif
 

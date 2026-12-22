@@ -17,6 +17,8 @@ class odve_apb_item extends uvm_sequence_item;
     bit        write;
     bit        slverr;    // filled in by the driver / seen by the monitor
     int unsigned wait_states = 0;   // slave response only: cycles of pready low before the transfer completes
+    bit        aborted = 0;   // set by the master driver when a bus reset cut the transfer short (item_done still called)
+    bit        is_reset = 0;  // slave SEQ mode: a reset notice from the slave driver, not a request - clear state, do not answer
 
     // Knobs for user_randomize(): word index range of the slave's registers,
     // and whether out-of-range addresses (which the slave answers with

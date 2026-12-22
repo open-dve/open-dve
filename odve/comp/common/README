@@ -6,6 +6,7 @@
 | `macro/` | `odve_macro.sv` - the framework macros: `` `odve_rand(obj) `` (calls `obj.user_randomize()`, since ModelSim SE has no constraint solver), `` `odve_cov_create(name) `` and `` `odve_cov_sample(name, args...) `` (functional coverage, below). |
 | `cov/` | Functional-coverage runtime, compiled only with `FCOV=1`: `odve_cov_pkg.sv` (package-static counter store `odve_cov_store`, the base class `odve_cov_group` of the generated groups, the table lookups `find_bin()`/`find_trans()`) and `odve_cov_final.sv` (the one-line module that writes the dump at `final` - a package cannot hold a `final` block). `odve_cov_emu.sv` is the **emulation backend**: the same bins as synthesizable saturating counters with a one-hit-per-cycle sample port and an APB3 readback (counters at `4*i`, `NSAMPLES`/`N`/`W`/`CTRL` at `0xFFF0..0xFFFC`; `CTRL` bit0 freeze, bit1 clear) - always compilable, no `FCOV` needed; `odve_cov_emu_feed.sv` (FCOV only) mirrors every `hit()` of the store onto that port so a simulation can check the block, as the apb TB does with `+apb_slave=cov` and its readback sequence `odve_apb_cov_emu_seq`, which writes the run's `cov.dump` from the hardware counts (`# backend emu` in the header). `ut/` holds the SVUnit tests of the runtime (`make ut [VERILATOR=1]`). |
 | `rand/` | `odve_rand_pkg.sv` - random numbers that are the same on every simulator for the same `+SEED` (class `odve_rand`: one stream per component; `urange`, `urand`, `chance`, `weighted`, `spawn`, ...), its rules, measurements and self-test (`test/run_test.sh`). See `rand/README`. |
+| `trace/` | `odve_tr_trace_pkg.sv` - `odve_tr_trace #(T)`, a `uvm_subscriber` that writes every item it receives as `<time ns> <convert2string()>` to `tr_trace.<name>.log` in the run dir when the run has `+ODVE_TR_TRACE` (nothing otherwise). For cross-simulator comparison: same test, same `SEED`, ModelSim and Verilator must give identical traces; `script/rand/tr_trace_diff.py` names the first differing transaction per stream. See "Transaction traces" below. |
 | `func/`, `pkg/` | Placeholders. |
 
 ## Functional coverage in three lines
@@ -47,3 +48,43 @@ run time - the build never breaks): `with function sample(<integral args>)`,
 `ignore_bins`/`illegal_bins` over `binsof()` (`&&`, `||`, `!`). Details,
 rationale and the measured limits of both simulators: `odve/doc/fcov-plan.md`;
 reference usage: `comp/agents/apb/vrf/tb/tests/read_test.sv`.
+
+## Transaction traces (cross-simulator comparison)
+
+Wiring an agent's monitor into the trace takes the package on the TB
+filelist (after `uvm_pkg`, before the env package):
+
+    ${ODVE}/comp/common/trace/odve_tr_trace_pkg.sv
+
+an `import odve_tr_trace_pkg::*;` in the env package, and one line each in
+the env (apb's `vrf/tb/env/env.sv` is the reference):
+
+```systemverilog
+odve_tr_trace #(odve_apb_item) trc;                                     // property
+trc = odve_tr_trace#(odve_apb_item)::type_id::create("trc_mst", this);  // build_phase
+agt.mon.item_collected_port.connect(trc.analysis_export);               // connect_phase
+```
+
+The stream is named after the component (`tr_trace.trc_mst.log`); one per
+monitor. The item's `convert2string()` is what gets compared, so it should
+print every field the monitor fills in. Cost without `+ODVE_TR_TRACE`: no
+file, one `if` per item.
+
+Recipe - one list, one seed, both simulators, two work dirs so neither
+build overwrites the other:
+
+```bash
+cd odve/comp/agents/<agent>/vrf/work/run  && source sourceme
+./regress.py submit -ropts="SEED=42 RUN_OPTS+=+ODVE_TR_TRACE"                  # ModelSim
+cd ../mini && source sourceme
+./regress.py submit -ropts="SEED=42 RUN_OPTS+=+ODVE_TR_TRACE VERILATOR=1"      # Verilator
+python3 $ODVE/script/rand/tr_trace_diff.py ../run ../mini                       # pairs run dirs by name
+```
+
+Exit 0 = every stream identical. A difference is reported as "content" (the
+simulators did something different - start with the earliest one) or "time
+only" (same transaction, another time: usually a same-time-step race), with
+the transaction counts of both sides. Stimulus that draws from `$urandom`
+(`URANDOM=1`) differs between simulators by design; compare the default
+`odve_rand` build. For a draw-level comparison of the stimulus itself see
+`+ODVE_RAND_TRACE` and `rand_trace_diff.py` (`rand/README`).

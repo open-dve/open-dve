@@ -123,6 +123,9 @@ module odve_cov_store_unit_test;
         bit ok;
         store::dump  = "ut_cov.dump";
         store::test  = "ut_test";
+        store::exec_id = "x1";
+        store::seed  = "";
+        store::run   = "ut_run";
         store::every = 3;
         store::hit(1); store::hit(1); store::hit(4);            // 3 hits -> checkpoint 1 in .1
         ok = read_file("ut_cov.dump.1", lines);
@@ -136,15 +139,16 @@ module odve_cov_store_unit_test;
         store::final_dump();
         ok = read_file("ut_cov.dump", lines);
         `FAIL_UNLESS(ok)
-        `FAIL_UNLESS_EQUAL(lines.size(), 8)
+        `FAIL_UNLESS_EQUAL(lines.size(), 9)
         `FAIL_UNLESS_STR_EQUAL(lines[0], "# odve-cov 1")
         `FAIL_UNLESS_STR_EQUAL(lines[1], "# model ut hash ut0")
         `FAIL_UNLESS_STR_EQUAL(lines[2], "# test ut_test covcnt 4 n 16")
         `FAIL_UNLESS_STR_EQUAL(lines[3], "# samples 6")
-        `FAIL_UNLESS_STR_EQUAL(lines[4], "1 3")
-        `FAIL_UNLESS_STR_EQUAL(lines[5], "4 1")
-        `FAIL_UNLESS_STR_EQUAL(lines[6], "9 2")
-        `FAIL_UNLESS_STR_EQUAL(lines[7], "# end final")
+        `FAIL_UNLESS_STR_EQUAL(lines[4], "# exec x1 seed - run ut_run")
+        `FAIL_UNLESS_STR_EQUAL(lines[5], "1 3")
+        `FAIL_UNLESS_STR_EQUAL(lines[6], "4 1")
+        `FAIL_UNLESS_STR_EQUAL(lines[7], "9 2")
+        `FAIL_UNLESS_STR_EQUAL(lines[8], "# end final")
     `SVTEST_END
 
     `SVTEST(no_dump_path_means_no_checkpoints)
@@ -194,12 +198,13 @@ module odve_cov_store_unit_test;
         store::write_ext("ut_ext.dump", "final", counts, 5, "emu");
         ok = read_file("ut_ext.dump", lines);
         `FAIL_UNLESS(ok)
-        `FAIL_UNLESS_EQUAL(lines.size(), 8)
+        `FAIL_UNLESS_EQUAL(lines.size(), 9)
         `FAIL_UNLESS_STR_EQUAL(lines[3], "# samples 5")
-        `FAIL_UNLESS_STR_EQUAL(lines[4], "# backend emu")
-        `FAIL_UNLESS_STR_EQUAL(lines[5], "5 4")
-        `FAIL_UNLESS_STR_EQUAL(lines[6], "15 1")
-        `FAIL_UNLESS_STR_EQUAL(lines[7], "# end final")
+        `FAIL_UNLESS_STR_EQUAL(lines[4].substr(0, 5), "# exec")
+        `FAIL_UNLESS_STR_EQUAL(lines[5], "# backend emu")
+        `FAIL_UNLESS_STR_EQUAL(lines[6], "5 4")
+        `FAIL_UNLESS_STR_EQUAL(lines[7], "15 1")
+        `FAIL_UNLESS_STR_EQUAL(lines[8], "# end final")
         // the store's own final dump leaves a file another backend wrote
         store::dump = "ut_ext.dump";
         store::ext_dumped = 1;
@@ -207,7 +212,7 @@ module odve_cov_store_unit_test;
         store::final_dump();
         ok = read_file("ut_ext.dump", lines);
         `FAIL_UNLESS(ok)
-        `FAIL_UNLESS_STR_EQUAL(lines[4], "# backend emu")
+        `FAIL_UNLESS_STR_EQUAL(lines[5], "# backend emu")
         // a wrong size is an error and no file
         counts = new[3];
         store::write_ext("ut_ext_bad.dump", "final", counts, 0, "emu");
