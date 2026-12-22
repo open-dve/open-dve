@@ -12,3 +12,8 @@ i3c_ibi          : TESTNAME=ibi_test     RUN_OPTS+=+i3c_target=both
 i3c_ibi_dut      : TESTNAME=ibi_test
 i3c_setdasa      : TESTNAME=setdasa_test RUN_OPTS+=+i3c_target=both
 i3c_hotjoin      : TESTNAME=hotjoin_test RUN_OPTS+=+i3c_target=both
+i3c_reset        : TESTNAME=reset_test
+i3c_reset_mem    : TESTNAME=reset_test   RUN_OPTS+=+i3c_target=mem
+i3c_reset_seq    : TESTNAME=reset_test   RUN_OPTS+=+i3c_target=seq
+i3c_reset_both   : TESTNAME=reset_test   RUN_OPTS+=+i3c_target=both
+i3c_xz           : TESTNAME=xz_test

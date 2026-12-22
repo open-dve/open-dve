@@ -12,6 +12,40 @@ module top;
 
     odve_i3c_if i3c_if (.clk(clk), .rst_n(rst_n));
 
+    // Reset in the middle of traffic (reset_test): on i3c_if.rst_req, rst_n
+    // goes low for 5 clks, wherever the bus is; then rst_req is cleared.
+    // Changed at negedge clk: the controller driver works at posedge (and
+    // talks to its sequencer there), so a reset never lands in the middle of
+    // a sequencer handshake.
+    always @(negedge clk)
+        if (i3c_if.rst_req === 1'b1 && rst_n === 1'b1) begin
+            rst_n <= 1'b0;
+            repeat (5) @(negedge clk);
+            rst_n <= 1'b1;
+            @(negedge clk);
+            i3c_if.rst_req <= 1'b0;
+        end
+
+`ifndef VERILATOR
+    // X/Z injection (xz_test): one clk of X on SDA (xz_req 1) or Z on SCL
+    // (xz_req 2) in the middle of an SCL low phase, where no driver or
+    // target samples SDA and SCL stays low, so only the monitor's X/Z check
+    // can notice it. 4-state simulators only.
+    always @(posedge clk)
+        if (i3c_if.xz_req != 2'd0) begin
+            @(negedge i3c_if.scl);
+            @(posedge clk);
+            #1;
+            if (i3c_if.xz_req == 2'd1) force i3c_if.sda = 1'bx;
+            else                       force i3c_if.scl = 1'bz;
+            @(posedge clk);
+            #1;
+            release i3c_if.sda;
+            release i3c_if.scl;
+            i3c_if.xz_req = 2'd0;
+        end
+`endif
+
     // The RTL target is on the bus for +i3c_target=dut|both (default dut).
     // Its SDA enable is gated here, so with the target agent alone the DUT
     // sees the bus but never drives it. Bus resolution (pull-up, open-drain
