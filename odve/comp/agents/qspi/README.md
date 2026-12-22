@@ -37,6 +37,7 @@ traceability: [`doc/req.md`](doc/req.md).
 | `chk_undriven` | 1 | report undriven lanes (`QSPI_IO_Z`): a master lane, or a data lane of a read the flash drove only in part; a read the flash leaves wholly undriven is not reported here (the scoreboard judges it from `tr.slv_oe`) |
 | `mem_bytes`, `tpp`, `tse`, `tw` | 8192, 1500, 5000, 200 | slave: array size and busy times (cycles); the TB scoreboard predicts BUSY from the same values (`+qspi_busy_early=`/`+qspi_busy_late=` widen its window, default 8 cycles) |
 | `mfr_id`, `type_spi`, `type_qpi`, `cap_id` | EFh, 40h, 60h, 0Dh | slave: JEDEC ID |
+| `wel_fault` | `ODVE_QSPI_WEL_NONE` | slave: get WEL wrong on purpose (`_EARLY` clear while BUSY, `_STUCK` kept after the operation, `_SPURIOUS` set by a 03h read) - checker tests only |
 
 Item knobs for the master: `lead`/`trail`/`idle` overrides, `abort_after_clks`,
 `extra_clks`, `cpol_err`. Components are cycle based on the interface `clk`
@@ -45,7 +46,21 @@ Item knobs for the master: `lead`/`trail`/`idle` overrides, `abort_after_clks`,
 ## Plusargs (TB)
 
 `+qspi_slave=dut|mem|seq` (RTL flash, default, or the slave agent in MEM /
-SEQ mode), `+qspi_mode=0|3`.
+SEQ mode), `+qspi_mode=0|3`, `+qspi_wel_fault=none|early|stuck|spurious`
+(slave agent only, see `wel_fault`), `+qspi_busy_early=`/`+qspi_busy_late=`.
+
+## Bus reset
+
+`rst_n` (the interface's reset input) may fall at any time; doc/spec.md
+"Bus reset" has the whole contract. In short: the master driver drops the
+frame in progress (the item comes back with `rst_cut = 1` after the
+release) and clears `cfg.bus.qpi`; the slave driver releases io, abandons
+the frame without executing it and resets its flash (`REQ_RESET` to the
+responding sequence in SEQ mode); the monitor discards the partial frame
+and publishes a marker item (`rst_mark = 1`) instead, so a scoreboard can
+flush in order with the frames; coverage is not sampled for a cut frame.
+The TB raises a reset from a test through `vif.rst_req` (top pulses rst_n
+for 4 cycles; `base_test::pulse_reset()`).
 
 ## Running
 
@@ -54,7 +69,7 @@ cd odve/comp/agents/qspi/vrf/work/run
 source sourceme
 make aclean all run TESTNAME=read_test                   # ModelSim/Questa
 make aclean all run TESTNAME=read_test VERILATOR=1       # Verilator
-./regress.py submit -j 2 -exer                           # 14 runs
+./regress.py submit -j 2 -exer                           # 23 runs
 ./regress.py submit -j 2 -exer -ropts="VERILATOR=1"
 ./regress.py submit -j 2 -cov -ropts="VERILATOR=1"
 ```
@@ -69,13 +84,17 @@ make aclean all run TESTNAME=read_test VERILATOR=1       # Verilator
 | `busy_test` - status during program/erase/status write, ignored commands (flash enables off), BUSY falling in a status stream, operations ending without a status poll | dut, seq | 012, 020-022, 031 |
 | `rand_test` - random operations, SPI without/with QE, QPI | dut, mem mode 3 | 001, 003-009, 017-020, 030 |
 | `err_test` - QE = 0, FFh actively driven on an ignored read, master lane released, truncated program/address, extra clocks, timing, CPOL, contention, unknown opcode | dut | 002, 007, 008, 016, 018, 021, 023-029 |
+| `wel_test` - WEL around reads, WREN/WRDI and a program; with `+qspi_wel_fault=` the scoreboard must report exactly that WEL fault (`QSPI_SCB_WEL`) and no BUSY error | dut, mem; early (mem), stuck (seq), spurious (mem) | 011, 012, 030, 031, 035 |
+| `xz_test` - X on an address lane of two reads: `QSPI_XZ` twice (ModelSim; skipped on Verilator) | dut | 036 |
+| `reset_test` - six bus resets: instruction (QPI), address, program data, quad read data, during a program, during an erase; reset state and traffic after each | dut, mem, seq mode 3 | 001, 012-014, 016, 017, 020, 030, 031, 037 |
 
 ## Known limitations
 
 - `bus.qpi` is bus-level knowledge: the sequence that sends 38h/FFh updates
   it; if the flash ignores 38h (QE clear) do not call `enter_qpi()`.
 - Not modelled: continuous read mode, C0h, wrap/burst reads, E7h/E3h,
-  90h/92h/94h/ABh, block/chip erase, suspend/resume, power-down, reset,
+  90h/92h/94h/ABh, block/chip erase, suspend/resume, power-down, software
+  reset 66h/99h (the bus reset `rst_n` is handled, see above),
   protection bits, /WP and /HOLD functions, DTR, 4-byte addresses.
 - The JEDEC SFDP standard itself was not available; the SFDP table is a
   plausible header + density only.

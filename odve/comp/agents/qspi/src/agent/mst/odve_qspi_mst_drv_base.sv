@@ -6,6 +6,10 @@
 // mode 0 and 3 both; cfg.bus.cpol only moves the idle level - in mode 0 the
 // first bit is put out with cs_n, in mode 3 on the first, falling, edge).
 // The frame's shape comes from odve_qspi_fmt(cmd, cfg.bus.qpi).
+// Bus reset (rst_n falls): the frame in progress is dropped at once - cs_n
+// high, lanes released, sclk idle - the item is completed with rst_cut = 1
+// (rdata holds what arrived) after the release, and cfg.bus.qpi is cleared
+// (the flash's reset state is SPI mode).
 class odve_qspi_mst_drv_base extends uvm_driver #(odve_qspi_item);
     `uvm_component_utils(odve_qspi_mst_drv_base)
 
@@ -21,22 +25,59 @@ class odve_qspi_mst_drv_base extends uvm_driver #(odve_qspi_item);
         repeat (n) @(posedge vif.clk);
     endtask
 
-    virtual task run_phase(uvm_phase phase);
+    // bus lines at their idle levels: deselected, master lanes released
+    function void idle_lines();
         vif.sclk    <= cfg.bus.cpol;
         vif.cs_n    <= 1'b1;
         vif.m_io    <= '1;
         vif.m_io_oe <= '0;
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        idle_lines();
         wait (vif.rst_n === 1'b1);
         @(posedge vif.clk);
         tclk = $time;
         @(posedge vif.clk);
         tclk = $time - tclk;
         last_rise = 0;
+        // every later reset: the flash returns to SPI mode (bus-level knowledge
+        // every agent on the bus shares), whether or not a frame is running
+        fork
+            forever begin
+                wait (vif.rst_n === 1'b0);
+                cfg.bus.qpi = 0;
+                idle_lines();
+                wait (vif.rst_n === 1'b1);
+                last_rise = $time;               // deselected through the reset: tSHSL from the release
+            end
+        join_none
         forever begin
             seq_item_port.get_next_item(req);
-            drive_frame(req);
+            if (vif.rst_n !== 1'b1) wait_reset_over();
+            // the frame, unless rst_n falls first: then it is dropped (cs_n
+            // raised, nothing more driven) and req.rst_cut tells the sequence
+            fork begin
+                fork
+                    drive_frame(req);
+                    wait (vif.rst_n === 1'b0);
+                join_any
+                disable fork;
+            end join
+            if (vif.rst_n !== 1'b1) begin
+                req.rst_cut = 1;
+                `uvm_info(get_name(), $sformatf("bus reset: frame %s dropped", req.convert2string()), UVM_MEDIUM)
+                idle_lines();
+                wait_reset_over();
+            end
             seq_item_port.item_done();
         end
+    endtask
+
+    task wait_reset_over();
+        wait (vif.rst_n === 1'b1);
+        @(posedge vif.clk);
+        last_rise = $time;                       // tSHSL counts from the release
     endtask
 
     static function bit [3:0] lane_mask(int unsigned lanes);

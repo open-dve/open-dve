@@ -5,6 +5,11 @@
 // the model, write data updates it; an incomplete last word is dropped.
 // Frames in which the monitor flagged a protocol violation (injected by the
 // error tests) are not checked on MISO, their effect on the model still is.
+// Bus reset (the monitor's marker item, tr.rst_mark): both register files
+// back to their reset value 0 - the RTL slave resets its registers, the
+// slave agent's model likewise; the frame the reset cut was discarded by the
+// monitor, and the words it completed before the reset are lost with every
+// other register content anyway.
 `uvm_analysis_imp_decl(_spi)
 
 class scb extends uvm_component;
@@ -15,7 +20,7 @@ class scb extends uvm_component;
     localparam int NB = 64;
     bit [7:0]    id [2] = '{8'hA5, 8'h3C};
     bit [7:0]    model [2][NB];
-    int unsigned n_frames = 0, n_wr = 0, n_rd = 0, n_bytes_chk = 0, n_abort = 0, n_skip = 0;
+    int unsigned n_frames = 0, n_wr = 0, n_rd = 0, n_bytes_chk = 0, n_abort = 0, n_skip = 0, n_resets = 0;
 
     `odve_cov_create(spi_reg_cg)
 
@@ -37,6 +42,11 @@ class scb extends uvm_component;
         int unsigned c = tr.cs, W = tr.word_bits, B = (tr.word_bits + 7) / 8;
         bit          rd;
         int unsigned addr, ptr;
+        if (tr.rst_mark) begin
+            foreach (model[k, a]) model[k][a] = 8'h00;
+            n_resets++;
+            return;
+        end
         n_frames++;
         if (tr.partial_bits) n_abort++;
         if (tr.proto_err)    n_skip++;
@@ -69,8 +79,8 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d frames: %0d writes, %0d reads (%0d bytes checked), %0d aborted, %0d not checked (protocol error)",
-                                        n_frames, n_wr, n_rd, n_bytes_chk, n_abort, n_skip), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d frames: %0d writes, %0d reads (%0d bytes checked), %0d aborted, %0d not checked (protocol error), %0d bus resets",
+                                        n_frames, n_wr, n_rd, n_bytes_chk, n_abort, n_skip, n_resets), UVM_LOW)
         if (n_frames == 0)
             `uvm_error(get_name(), "no SPI frames observed")
     endfunction

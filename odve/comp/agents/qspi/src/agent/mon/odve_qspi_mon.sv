@@ -17,6 +17,16 @@
 //   [QSPI_TRUNC]   cs_n rose inside the instruction/address/dummy phase or mid data byte
 //   [QSPI_EXTRA]   clocks after a command that has no data phase
 //   [QSPI_UNK]     opcode not defined in this mode (warning)
+//   [QSPI_XZ]      X/Z on cs_n or sclk (once per episode), or on an io lane
+//                  the current clock needs (master's or flash's) at a rising
+//                  sclk edge (once per frame) - checked on the 4-state value
+//                  before it is turned into bits; a 2-state simulator
+//                  (Verilator) never has one
+// Bus reset (rst_n low): a frame in progress is discarded - not published,
+// not sampled for coverage, not a protocol error - and a marker item
+// (tr.rst_mark = 1, t_end = the cycle rst_n fell, rst_in_frame) goes out
+// instead, so the scoreboard flushes its expectations in order with the
+// frames. No checks run while rst_n is low.
 // A read-type frame the flash leaves wholly undriven is not a protocol error
 // by itself - the flash ignores reads while BUSY or without QE - so the
 // monitor only publishes it: tr.slv_oe (per-lane OR of the flash enables
@@ -31,7 +41,7 @@ class odve_qspi_mon extends uvm_monitor;
     virtual odve_qspi_if vif;
     odve_qspi_cfg        cfg;
     odve_qspi_decoder    dec;
-    int unsigned         n_seen = 0;
+    int unsigned         n_seen = 0, n_resets = 0, n_rst_cut = 0;
     bit                  act = 0;      // inside a frame
 
     `odve_cov_create(odve_qspi_cg)
@@ -52,7 +62,7 @@ class odve_qspi_mon extends uvm_monitor;
     endfunction
 
     virtual task run_phase(uvm_phase phase);
-        bit      cs_p, sclk_p, cont_p = 0, z_seen;
+        bit      cs_p, sclk_p, cont_p = 0, z_seen, xz_p = 0, xz_seen, in_rst = 0;
         longint  cyc = 0, t_fall, t_edge, t_rise = -1;
         int unsigned nedge, z_clk;
 
@@ -60,10 +70,37 @@ class odve_qspi_mon extends uvm_monitor;
         @(posedge vif.clk);
         cs_p = vif.cs_n; sclk_p = vif.sclk;
         forever begin
-            bit       cs, sclk, cont;
+            bit       cs, sclk, cont, xz;
             bit [3:0] io;
             @(posedge vif.clk);
             cyc++;
+
+            // bus reset: drop the frame, tell the scoreboard, check nothing
+            if (vif.rst_n !== 1'b1) begin
+                if (!in_rst) begin
+                    odve_qspi_item m = odve_qspi_item::type_id::create("rst");
+                    in_rst = 1;
+                    m.rst_mark = 1; m.rst_in_frame = act; m.t_end = cyc;
+                    if (act) begin
+                        n_rst_cut++;
+                        `uvm_info(get_name(), $sformatf("bus reset inside a frame (%0d clocks of %02h): discarded", dec.rcnt, dec.tr.cmd), UVM_MEDIUM)
+                    end
+                    act = 0;
+                    n_resets++;
+                    item_collected_port.write(m);
+                end
+                cs_p = 1'b1; sclk_p = cfg.bus.cpol; cont_p = 0; xz_p = 0;
+                continue;
+            end
+            if (in_rst) begin
+                in_rst = 0;
+                t_rise = cyc;                                     // deselected through the reset
+            end
+
+            // X/Z before anything becomes a bit
+            xz = $isunknown({vif.cs_n, vif.sclk});
+            if (xz && !xz_p) proto_error("QSPI_XZ", $sformatf("cs_n=%b sclk=%b: unknown value on a control line", vif.cs_n, vif.sclk));
+            xz_p = xz;
             cs = vif.cs_n; sclk = vif.sclk; io = vif.io;
 
             cont = 0;
@@ -80,6 +117,11 @@ class odve_qspi_mon extends uvm_monitor;
                         int unsigned k = dec.rcnt;
                         bit [3:0] mneed = dec.master_lanes(k);
                         bit [3:0] sneed = dec.slave_lanes(k);
+                        if (!xz_seen && $isunknown(vif.io & (mneed | sneed))) begin
+                            xz_seen = 1;
+                            proto_error("QSPI_XZ", $sformatf("clock %0d (%s) of %02h: io=%b, unknown value on a lane in use (%b)",
+                                                             k, dec.phase(k).name(), dec.tr.cmd, vif.io, mneed | sneed));
+                        end
                         if (cfg.chk_undriven && !z_seen) begin
                             for (int i = 0; i < 4; i++)
                                 if (mneed[i] && vif.io_ndrv[i] == 0 && !z_seen) begin
@@ -135,7 +177,7 @@ class odve_qspi_mon extends uvm_monitor;
                 end
             end
             if (!act && cs_p && !cs) begin                        // open
-                act = 1; nedge = 0; z_seen = 0; t_fall = cyc;
+                act = 1; nedge = 0; z_seen = 0; xz_seen = 0; t_fall = cyc;
                 dec.start(cfg.bus.qpi, cfg.bus.qpi_dummy);
                 dec.tr.t_start = cyc; dec.tr.t_cmd = -1; dec.tr.slv_oe = '0; dec.tr.slv_z = 0;
                 if (sclk !== cfg.bus.cpol) proto_error("QSPI_CPOL", $sformatf("cs_n fell with sclk=%0b (mode %0d)", sclk, cfg.bus.cpol ? 3 : 0));

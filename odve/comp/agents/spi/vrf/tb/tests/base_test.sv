@@ -48,6 +48,15 @@ class base_test extends uvm_test;
         `uvm_info(get_name(), $sformatf("cs%0d -> %s", cs, env_o.cfg.dev[cs].convert2string()), UVM_MEDIUM)
     endfunction
 
+    // a bus reset: ask top for an rst_n pulse, return once it is over
+    task pulse_reset();
+        virtual odve_spi_if vif = env_o.cfg.vif;
+        vif.rst_req <= 1'b1;
+        wait (vif.rst_n === 1'b0);
+        vif.rst_req <= 1'b0;
+        wait (vif.rst_n === 1'b1);
+    endtask
+
     // write nwords random words at addr, read them back, compare
     task wr_rd(odve_spi_reg_seq s, int unsigned cs, int unsigned addr, int unsigned nwords, int unsigned gap = 0);
         bit [31:0] wd[$], rd[$];

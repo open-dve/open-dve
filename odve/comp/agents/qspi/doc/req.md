@@ -43,6 +43,9 @@ scoreboard).
 | REQ-QSPI-032 | All random values come from `odve_rand` streams. | odve (comp/agents/README.md) | `script/rand/rand_check.py odve/comp/agents/qspi` exits 0 (static check) |
 | REQ-QSPI-033 | Continuous read mode (M5-4 = 10) skips the instruction of the next EBh/BBh. | DS 8.2.10, 8.2.11 | not verified (not modelled: M7-0 is always 00h) |
 | REQ-QSPI-034 | Set Read Parameters C0h sets the QPI dummy clocks (2/4/6/8). | DS 8.2.34 | not verified (not modelled; `cfg.bus.qpi_dummy` exists in the agent, the RTL flash is fixed at 2) |
+| REQ-QSPI-035 | WEL in status 1 is 1 for as long as a program/erase/status write is BUSY, is 0 once the operation has ended, and is set only by WREN. | DS 7.1.2 ("WEL ... cleared to 0 when the device is write disabled ... upon the completion of ... Page Program, Sector Erase ... Write Status Register") | `wel_test` (`qspi_wel`, `qspi_wel_mem`). Checker: scoreboard `QSPI_SCB_WEL`, judged per status byte apart from BUSY (`QSPI_SCB_BUSY` is not raised for a WEL fault and a byte already failed on BUSY is not judged on WEL). Injected through the slave agent's `cfg.wel_fault` (`+qspi_wel_fault=`): cleared while BUSY (`qspi_wel_early`), not cleared at completion (`qspi_wel_stuck`, SEQ slave), set by an array read without WREN (`qspi_wel_spur`); `wel_test` requires that class, only that class, and no other error. Also confirmed against the RTL flash mutated to clear WEL when a program starts (12 `QSPI_SCB_WEL`) and to keep it after the end (2) |
+| REQ-QSPI-036 | No X/Z on cs_n, sclk, or an io lane a clock uses (master's or flash's), checked before the value becomes 2-state. | odve | `xz_test` (`qspi_xz`): on ModelSim X on the master's io0 for one address clock of two reads, `QSPI_XZ` must be reported exactly twice (the frame is then not data-checked); on Verilator (2-state) the injection is skipped and the test says so. Without the check the same X turns into a silent wrong address (scoreboard data mismatches only) |
+| REQ-QSPI-037 | A bus reset (rst_n) in the middle of traffic: the frame in progress is dropped by the master (`rst_cut`), discarded by the monitor and not executed by the flash; BUSY, WEL, QE clear and SPI mode afterwards; the array is kept except the bytes of an operation cut while BUSY, which are undefined until rewritten. | odve (spec.md "Bus reset"; the datasheet's reset is 66h/99h, not modelled) | `reset_test` (`qspi_reset`, `qspi_reset_mem`, `qspi_reset_seq_m3`): six resets - in the instruction (QPI), address, program data, quad read data, during a program and during an erase; after each status 1/2 = 00h and JEDEC type 40h (SPI), checked by the test and the scoreboard, then reads/program/erase checked by the scoreboard. Checkers: scoreboard flush on the monitor's marker (mutation: no marker -> 18 errors), undefined bytes (mutation: not marked -> 3 data mismatches, the RTL flash having programmed/erased only part), flash model reset (mutation: QE kept -> 13 errors), master `rst_cut` (mutation -> test error) |
 
 ## Traceability
 
@@ -54,7 +57,11 @@ scoreboard).
 | `busy_test` (`qspi_busy`, `qspi_busy_seq`) | 012, 020-022, 031 |
 | `rand_test` (`qspi_rand`, `qspi_rand_mem_m3`) | 001, 003-009, 017-020, 030 |
 | `err_test` (`qspi_err`) | 002, 007, 008, 016, 018, 021, 023-029 |
+| `wel_test` (`qspi_wel`, `qspi_wel_mem`, `qspi_wel_early`, `qspi_wel_stuck`, `qspi_wel_spur`) | 011, 012, 030, 031, 035 |
+| `xz_test` (`qspi_xz`) | 036 |
+| `reset_test` (`qspi_reset`, `qspi_reset_mem`, `qspi_reset_seq_m3`) | 001, 012-014, 016, 017, 020, 030, 031, 037 |
 | `rand_check.py` | 032 |
 
-32 of 34 requirements are verified; REQ-QSPI-033 and REQ-QSPI-034 are not
-(features outside the model).
+35 of 37 requirements are verified; REQ-QSPI-033 and REQ-QSPI-034 are not
+(features outside the model). REQ-QSPI-036 is verified on ModelSim only
+(Verilator is 2-state).

@@ -37,6 +37,7 @@ class env extends uvm_env;
             cfg_s.has_mon  = 0;
             cfg_s.vif      = vif;
             cfg_s.bus      = cfg.bus;           // one bus format for everybody
+            cfg_s.wel_fault = cc_o.wel_fault;
             uvm_config_db#(odve_qspi_cfg)::set(this, "agt_s", "cfg", cfg_s);
             agt_s = odve_qspi_agent::type_id::create("agt_s", this);
         end

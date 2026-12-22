@@ -21,12 +21,16 @@ class odve_qspi_item extends uvm_sequence_item;
     int          abort_after_clks = -1;   // >= 0: raise cs_n after this many sclk clocks
     int unsigned extra_clks = 0;          // clocks after the last bit, master lines released
     bit          cpol_err = 0;            // leave sclk off its idle level at cs_n rise
+    // --- master's result
+    bit          rst_cut = 0;             // the bus reset (rst_n) cut this frame: dropped, rdata partial
     // --- monitor's view
     int unsigned nclk;             // rising sclk edges in the frame
     int unsigned partial_bits;     // data bits of an incomplete last byte
     bit          truncated;        // cs_n rose before the data phase (or mid header)
     bit          unknown;          // opcode not valid in this mode
     bit          proto_err;        // the monitor reported a violation in this frame
+    bit          rst_mark;         // not a frame: rst_n fell at t_end (rst_in_frame: a frame was cut and discarded)
+    bit          rst_in_frame;
     // monitor's timing / ownership view (system clock cycles of the monitor)
     longint      t_start, t_end;   // cs_n fell / rose
     longint      t_cmd;            // rising edge that completed the instruction (-1: none)
@@ -77,6 +81,8 @@ class odve_qspi_item extends uvm_sequence_item;
         if (truncated)    s = {s, " TRUNC"};
         if (unknown)      s = {s, " UNKNOWN"};
         if (proto_err)    s = {s, " PROTO_ERR"};
+        if (rst_cut)      s = {s, " RESET_CUT"};
+        if (rst_mark)     s = $sformatf("RESET at %0d%s", t_end, rst_in_frame ? " (frame cut)" : "");
         return s;
     endfunction
 endclass
