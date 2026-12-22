@@ -16,6 +16,16 @@ module top;
         repeat (4) @(posedge clk);
         rst_n = 1'b1;
     end
+    // Reset in the middle of traffic (i2s_reset_test): the test raises
+    // dcfg.rst_req, rst_n goes low at once for dcfg.rst_ns and is released
+    // at a falling clk edge. rst_n resets the DUT and is the reset of both
+    // I2S buses: every agent driver and monitor reacts to it.
+    always @(posedge dcfg.rst_req) begin
+        rst_n = 1'b0;
+        #(dcfg.rst_ns);
+        @(negedge clk);
+        rst_n = 1'b1;
+    end
 
     odve_i2s_if a_if (.clk(clk), .rst_n(rst_n));
     odve_i2s_if b_if (.clk(clk), .rst_n(rst_n));
@@ -25,6 +35,10 @@ module top;
     assign dcfg.clk  = clk;
     assign dcfg.rst_n = rst_n;
     assign b_if.mclk = clk;
+
+    // the DUT's port B SD, or X while the test injects one (i2s_x_test)
+    logic dut_b_sd;
+    assign b_if.d_sd = dcfg.x_sd ? 1'bx : dut_b_sd;
 
     // the DUT never transmits on port A
     assign a_if.d_sd    = 1'b0;
@@ -51,7 +65,7 @@ module top;
         .b_sck_o       (b_if.d_sck),
         .b_ws_o        (b_if.d_ws),
         .b_clk_oe      (b_if.d_clk_oe),
-        .b_sd_o        (b_if.d_sd),
+        .b_sd_o        (dut_b_sd),
         .b_sd_oe       (b_if.d_sd_oe),
         .cnt_rx        (dcfg.cnt_rx),
         .cnt_tx        (dcfg.cnt_tx),

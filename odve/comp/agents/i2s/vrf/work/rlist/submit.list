@@ -52,3 +52,11 @@ i2s_silence       : TESTNAME=i2s_silence_test
 i2s_silence_dclk  : TESTNAME=i2s_silence_test RUN_OPTS+='+i2s_a_clk=rx +i2s_b_clk=tx'
 i2s_impulse       : TESTNAME=i2s_impulse_test
 i2s_impulse_rj    : TESTNAME=i2s_impulse_test RUN_OPTS+='+i2s_fmt=rj +i2s_wlen=24 +i2s_b_clk=rx'
+# bus reset (rst_n) three times mid-traffic, at different frame positions; every clock-controller combination
+i2s_reset         : TESTNAME=i2s_reset_test
+i2s_reset_tgt     : TESTNAME=i2s_reset_test RUN_OPTS+='+i2s_a_clk=rx +i2s_b_clk=rx +i2s_wlen=24'
+i2s_reset_tdm     : TESTNAME=i2s_reset_test RUN_OPTS+='+i2s_fmt=tdm +i2s_slots=4 +i2s_a_clk=rx'
+i2s_reset_lj      : TESTNAME=i2s_reset_test RUN_OPTS+='+i2s_fmt=lj +i2s_b_clk=rx'
+i2s_reset_loop    : TESTNAME=i2s_reset_test RUN_OPTS+='+i2s_slave=agent +i2s_a_clk=rx'
+# X/Z check: X on the DUT's port B SD for one SCK period, 3 times (4-state simulators only)
+i2s_x             : TESTNAME=i2s_x_test

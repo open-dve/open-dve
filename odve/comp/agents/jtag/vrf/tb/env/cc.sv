@@ -33,6 +33,13 @@ class cc extends uvm_component;
         return (slave == "chain") ? 2 : 1;
     endfunction
 
+    // IR length of TAP k: the chain's tap[1] has a 5-bit IR (top.sv IRLENS),
+    // every other TAP 4 bits. The chain description the agent's monitor and
+    // the scoreboard's model get.
+    function int unsigned ir_len(int unsigned k);
+        return (slave == "chain" && k == 1) ? 5 : 4;
+    endfunction
+
     // the TAPs on the bus, tap[0] nearest TDI - the scoreboard's model
     function bit [31:0] idcode(int unsigned k);
         return 32'h1234_5679 + k * 32'h1000_0000;

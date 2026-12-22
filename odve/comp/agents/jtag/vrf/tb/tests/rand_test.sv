@@ -13,7 +13,7 @@ class rand_test extends base_test;
         super.run_phase(phase);
         phase.raise_objection(this);
         s.n      = 120;
-        s.n_taps = n_taps;
+        s.ir_lens = ir_lens;
         s.rng    = rng.spawn("rnd");
         s.start(env_o.agt.sqr);
         phase.drop_objection(this);

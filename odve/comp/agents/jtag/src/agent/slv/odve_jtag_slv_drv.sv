@@ -46,6 +46,7 @@ class odve_jtag_slv_drv extends uvm_driver #(odve_jtag_item);
         tap.idcode         = cfg.idcode;
         tap.pins           = cfg.pins;
         tap.err_ir_capture = cfg.err_ir_capture;
+        tap.ir_len         = cfg.tap_ir(0);
     endfunction
 
     // A request to the responding sequence and its answer, in zero time.
@@ -108,7 +109,7 @@ class odve_jtag_slv_drv extends uvm_driver #(odve_jtag_item);
             end
             if (vif.tck === 1'b1) begin          // rising: capture / shift, then the next state
                 case (state)
-                    CAP_IR: begin sr = '0; sr[3:0] = tap.capture_ir(); sr_len = 4; end
+                    CAP_IR: begin sr = odve_jtag_vec_t'(tap.capture_ir()); sr_len = tap.ir_len; end
                     CAP_DR: capture_dr();
                     SH_IR, SH_DR: shift(vif.tdi);
                     default: ;

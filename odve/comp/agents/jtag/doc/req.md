@@ -18,10 +18,19 @@ Verification mechanisms:
   TCK; at every falling TCK the RTL TAP (`dbg_state`), the monitor, the
   master driver and the slave agent must be in the state it says, else
   `SCB_TAP`. Every (state, TMS) arc taken is recorded (`arcs_seen()`).
+- **INSTR** - also in `scb.sv`: after every reported operation, the
+  instruction the monitor decoded for each TAP (`item.tap_instr[k]`, from
+  the chain description `cfg.tap_ir_len`) must equal that TAP's model
+  instruction, else `SCB_INSTR`.
+- **PINS** - also in `scb.sv`: the RTL TAPs' boundary-controlled output pins
+  (`pins_o`, seen through `vrf/tb/jtag_pins_if.sv`) at every TCK: the model's
+  boundary update latch while the TAP's instruction is EXTEST, the core's
+  value (`core_i`, changing every clk) otherwise, else `SCB_PINS`.
 - **MON** - protocol checks in `odve_jtag_mon` (UVM_ERROR ids `JTAG_X`,
   `JTAG_OE`, `JTAG_IRCAP`, `JTAG_LEN`, `JTAG_EDGE`), active in every run.
 - **TEST** - explicit `expect_ok(...)` checks in the test (`TEST` errors).
-- **COV** - coverpoints of `odve_jtag_cg` / `odve_jtag_fsm_cg` (FCOV=1).
+- **COV** - coverpoints of `odve_jtag_cg` / `odve_jtag_fsm_cg` /
+  `odve_jtag_instr_cg` (FCOV=1).
 
 ## Requirements
 
@@ -42,15 +51,27 @@ random ones (TEST). COV `odve_jtag_fsm_cg.cp_state` (16 bins), `cp_arc`
 **REQ-JTAG-002** Five or more TCKs with TMS=1 bring the TAP to
 Test-Logic-Reset from any state. Spec: "TAP controller" (R2, R3). Verified:
 `reset_test` (`jtag_reset`, `jtag_reset_seq`) from each of the 16 states,
-then reads IDCODE (TEST, SCB); the master driver also errors if its own copy
-is not in TLR after the sequence. COV `cp_trst.tms`.
+then reads IDCODE (TEST, SCB); in the middle of an IR scan and of a DR scan
+with bits already shifted (`mid_scan_resets`, also `jtag_reset_mem`,
+`jtag_reset_chain`): the TMS=1 path passes Update-IR/Update-DR, so the
+partly shifted value is latched (USERDATA checked against the value
+computed by the test) before Test-Logic-Reset selects IDCODE in every TAP
+(TEST on the model's per-TAP instruction, INSTR, SCB, PINS). The master
+driver also errors if its own copy is not in TLR after the sequence.
+Checked by mutation: an RTL TAP whose Test-Logic-Reset keeps the
+instruction fails `reset_test` (TEST, `SCB_TDO`). COV `cp_trst.tms`.
 
 **REQ-JTAG-003** TRST_n low resets the TAP asynchronously to
 Test-Logic-Reset, also in the middle of a scan; the interrupted scan updates
 nothing. Spec: "Signals", "Error / abnormal conditions" (R2). Verified:
-`reset_test` (TRST_n from random states and from Shift-DR), `idcode_test`
-(all variants); the monitor drops the cut scan and reports a reset (SCB
-model stays consistent). COV `cp_trst.trst`.
+`reset_test` (TRST_n from random states, from Shift-DR with 0 bits and -
+`mid_scan_resets` - from Shift-IR and Shift-DR with 1..30 bits shifted;
+`jtag_reset`, `_seq`, `_mem`, `_chain`), `idcode_test` (all variants); the
+monitor drops the cut scan without an error and reports a reset, the
+scoreboard model goes to IDCODE / USERDATA 0 / boundary latch 0 in every
+TAP (SCB, INSTR, PINS), the test reads IDCODE and USERDATA = 0 (TEST).
+The host issues the reset itself, so no host operation is outstanding.
+COV `cp_trst.trst`.
 
 **REQ-JTAG-004** Power-on reset and Test-Logic-Reset select IDCODE.
 Spec: "Instructions" (R5, R6). Verified: `idcode_test` reads the IDCODE
@@ -74,10 +95,22 @@ Spec: "Instructions". Verified: `bypass_test` (0011, 0101, 1001, 1110),
 
 **REQ-JTAG-008** EXTEST and SAMPLE/PRELOAD are present: both select the
 8-bit boundary register, which captures the pins and latches the shifted
-value at Update-DR. Spec: "Instructions" (R2, R4). Verified: `bsr_test`
-(`jtag_bsr`, `jtag_bsr_mem`) checks the captured pins (TEST) and every bit
-(SCB). The `pins_o` drive under EXTEST is **not verified** (no checker
-observes the DUT's `pins_o`). COV `cp_instr.extest`, `cp_instr.sample`.
+value at Update-DR. The boundary-controlled output pins carry that latch
+only while the instruction is EXTEST (from the falling TCK of Update-IR /
+Update-DR); under SAMPLE/PRELOAD, BYPASS, IDCODE, USERDATA and after a reset
+they follow the core logic. Spec: "Instructions" (R2, R4). Verified:
+`bsr_test` (`jtag_bsr`, `jtag_bsr_mem`, `jtag_bsr_chain`) checks the
+captured pins (TEST), every bit (SCB) and the pins at each step - SAMPLE and
+PRELOAD (core), EXTEST right after Update-IR (the PRELOADed value), after
+every Update-DR (the value shifted in), BYPASS/IDCODE (core again), EXTEST
+again (latch kept), TMS reset (latch kept), TRST_n (latch cleared) (TEST);
+PINS compares the pins of every RTL TAP with the model at every TCK of every
+run (8 k checks in `jtag_rand_chain`), and `bsr_test` fails unless PINS ran
+under EXTEST. Checked by mutation: an RTL TAP that drives the latch under
+SAMPLE/PRELOAD too fails at the first TCK after the IR scan (`SCB_PINS`)
+and in the test. The slave agent has no pins: in `_mem`/`_seq` runs the
+single RTL TAP follows the bus and its pins are checked against the model.
+COV `cp_instr.extest`, `cp_instr.sample`.
 
 **REQ-JTAG-009** USERDATA is a 32-bit read/write register: a DR scan
 returns the current value and Update-DR stores the shifted value; scans
@@ -91,10 +124,11 @@ by TRST_n and power-on reset. Spec: "Instructions" (model choice).
 Verified: `reset_test`, `user_test` (TEST, SCB).
 
 **REQ-JTAG-011** Capture-IR loads a pattern whose two LSBs are 01; the
-monitor flags an IR scan whose first two bits out are not 1, 0. Spec:
+monitor flags an IR scan in which any TAP's two capture bits (at the
+offset its position and the chain description give) are not 1, 0. Spec:
 "Scans and timing" (R3, common knowledge). Verified: MON `JTAG_IRCAP` on
-every IR scan of every run; `chain_test` checks the 8-bit chain capture
-0x11 (TEST); `err_test` with `+jtag_err=ircap` (`jtag_err_ircap`) injects
+every IR scan of every run; `chain_test` checks the 9-bit chain capture
+(TEST); `err_test` with `+jtag_err=ircap` (`jtag_err_ircap`) injects
 0000 in the slave agent and requires the monitor to report it.
 
 **REQ-JTAG-012** IR and DR scans have any length from 0 to
@@ -141,10 +175,26 @@ injects an always-on enable and requires the monitor to report it.
 
 **REQ-JTAG-017** In a daisy chain the IR scan is the concatenation of all
 IRs and the DR scan the concatenation of the selected registers, the TAP
-nearest TDO first out. Spec: "Daisy chain". Verified: `chain_test`
-(IDCODE+IDCODE 64 bits, BYPASS+BYPASS, USERDATA+BYPASS both ways, values
-kept per TAP) (TEST, SCB); `idcode_test`, `bypass_test`, `rand_test` on
-`+jtag_slave=chain`.
+nearest TDO first out. The TAPs may have different IR lengths (the chain
+here: tap[0] 4 bits, tap[1] 5 bits; BYPASS = all ones in each TAP's own
+length). Spec: "Daisy chain". Verified: `chain_test` (9-bit IR scans,
+IDCODE+IDCODE 64 bits, BYPASS+BYPASS, USERDATA+BYPASS both ways, values
+kept per TAP, the 4-bit BYPASS code 1111 being unassigned 01111 in the
+5-bit TAP) (TEST, SCB, INSTR); `idcode_test`, `bypass_test`, `user_test`,
+`bsr_test`, `reset_test`, `rand_test`, `tap_arc_test` on `+jtag_slave=chain`.
+
+**REQ-JTAG-023** Given the chain description (IR length of each TAP, from
+the TB configuration), the monitor reports after every Update-IR the
+instruction of each TAP of the chain (`item.tap_instr`), coverage counts the
+instructions per TAP, and the scoreboard checks each TAP's instruction
+against its own model. Spec: "Daisy chain". Verified: INSTR after every
+operation of every run (`jtag_*_chain`: two TAPs, 4 and 5 bits);
+`chain_test` also checks the model's instructions (TEST). Checked by
+mutation: a chain description with a wrong IR length for tap[1] (4 instead
+of 5) fails `chain_test` at the first IR scan (`SCB_INSTR` and the per-TAP
+`JTAG_IRCAP`). COV `odve_jtag_instr_cg.x_tap_instr` (TAP x instruction);
+`odve_jtag_cg.cp_instr` is tap[0]'s instruction, decoded with its real IR
+length.
 
 **REQ-JTAG-018** The master agent (JTAG host) offers reset (TMS or TRST_n),
 goto-state, IR scan, DR scan (with optional pause), idle-cycle and raw-TMS
@@ -164,9 +214,14 @@ value (bits in), pauses, idle cycles - and publishes it. Verified: every
 run (SCB checks every published scan; fails a run without scans); `goto_test`
 compares the monitor's state.
 
-**REQ-JTAG-021** The monitor flags unknown TMS at a rising TCK and unknown
-TDI/TDO while shifting (`JTAG_X`). Verified: active in every run (no false
-reports); **the failing path is not verified** (no X injection test).
+**REQ-JTAG-021** The monitor flags unknown TCK, TRST_n or TMS at a rising
+TCK and unknown TDI/TDO while shifting (`JTAG_X`), before converting them
+to 2-state. Verified: active in every run (no false reports); `x_test`
+(`jtag_x`, `jtag_x_chain`) makes the host drive TDI as X for one bit of
+three BYPASS DR scans (`cfg.err_x_tdi_at`) and requires exactly 6 `JTAG_X`
+(the TDI bit, and the TDO bit the RTL bypass register passes on n_taps TCKs
+later) - expected and detected counts compared. ModelSim only: Verilator
+is 2-state, the test reports the skip and passes with 0 expected.
 
 **REQ-JTAG-022** All random values come from `odve_rand` streams (same
 values for the same `+SEED` on both simulators); no `rand`, `randomize()`,
@@ -178,13 +233,13 @@ odve/comp/agents/jtag` exits 0 (static check, not a simulation).
 | Requirement | Tests (submit entries) | Mechanism |
 |-------------|------------------------|-----------|
 | REQ-JTAG-001 | jtag_arc, _mem, _seq, _chain (all 32 arcs); jtag_goto, jtag_goto_mem; all (per-TCK) | TAP, TEST, SCB, COV |
-| REQ-JTAG-002 | jtag_reset, jtag_reset_seq, jtag_idcode* | TEST, SCB, COV |
-| REQ-JTAG-003 | jtag_reset, jtag_reset_seq, jtag_idcode* , jtag_rand* | TEST, SCB, COV |
+| REQ-JTAG-002 | jtag_reset, _seq, _mem, _chain, jtag_idcode* | TEST, SCB, INSTR, PINS, COV |
+| REQ-JTAG-003 | jtag_reset, _seq, _mem, _chain, jtag_idcode* , jtag_rand* | TEST, SCB, INSTR, PINS, COV |
 | REQ-JTAG-004 | jtag_idcode, _mem, _seq, _chain; jtag_reset* | TEST, SCB |
 | REQ-JTAG-005 | jtag_idcode, _mem, _seq, _chain; jtag_chain | TEST, SCB |
 | REQ-JTAG-006 | jtag_bypass, jtag_bypass_chain, jtag_chain | TEST, SCB, COV |
 | REQ-JTAG-007 | jtag_bypass, jtag_bypass_chain, jtag_rand* | TEST, SCB, COV |
-| REQ-JTAG-008 | jtag_bsr, jtag_bsr_mem (pins_o not verified) | TEST, SCB, COV |
+| REQ-JTAG-008 | jtag_bsr, jtag_bsr_mem, jtag_bsr_chain; all (PINS) | TEST, SCB, PINS, COV |
 | REQ-JTAG-009 | jtag_user, _mem, _seq | TEST, SCB, COV |
 | REQ-JTAG-010 | jtag_reset, jtag_reset_seq, jtag_user* | TEST, SCB |
 | REQ-JTAG-011 | all (MON); jtag_chain; jtag_err_ircap | MON, TEST |
@@ -193,13 +248,14 @@ odve/comp/agents/jtag` exits 0 (static check, not a simulation).
 | REQ-JTAG-014 | jtag_idcode*, jtag_user*, jtag_bsr*, jtag_rand* | SCB, COV |
 | REQ-JTAG-015 | all (MON); jtag_err_edge | MON (`JTAG_EDGE`) |
 | REQ-JTAG-016 | all (MON); jtag_err_oe | MON |
-| REQ-JTAG-017 | jtag_chain, jtag_idcode_chain, jtag_bypass_chain, jtag_rand_chain | TEST, SCB |
+| REQ-JTAG-017 | jtag_chain, jtag_*_chain | TEST, SCB, INSTR |
 | REQ-JTAG-018 | all; raw TMS operation: jtag_arc* | TEST, SCB, TAP |
 | REQ-JTAG-019 | all *_mem, *_seq | TEST, SCB, MON |
 | REQ-JTAG-020 | all | SCB |
-| REQ-JTAG-021 | all (positive only; failing path not verified) | MON |
+| REQ-JTAG-021 | all; jtag_x, jtag_x_chain (ModelSim; skip on Verilator) | MON |
 | REQ-JTAG-022 | - (rand_check.py) | static |
+| REQ-JTAG-023 | all (INSTR); jtag_chain and every jtag_*_chain | INSTR, MON, TEST, COV |
 
-22 requirements: 20 fully verified in `submit`; REQ-JTAG-008 partly (the
-`pins_o` drive under EXTEST is not checked), REQ-JTAG-021 only in the
-positive sense; REQ-JTAG-022 by the static checker.
+23 requirements: 22 verified in `submit` (REQ-JTAG-021's failing path on
+ModelSim only, Verilator being 2-state); REQ-JTAG-022 by the static
+checker.

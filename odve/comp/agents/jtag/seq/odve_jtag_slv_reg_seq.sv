@@ -26,8 +26,8 @@ class odve_jtag_slv_reg_seq extends uvm_sequence #(odve_jtag_item);
             rsp = odve_jtag_item::type_id::create("rsp");
             rsp.kind = req.kind;
             if (req.kind == JTAG_RESET) tap.reset(1);
-            else if (req.is_update)     tap.update_dr(req.instr[3:0], req.tdi);
-            else                        tap.capture_dr(req.instr[3:0], rsp.len, rsp.tdi);
+            else if (req.is_update)     tap.update_dr(req.instr, req.tdi);
+            else                        tap.capture_dr(req.instr, rsp.len, rsp.tdi);
             start_item(rsp);
             finish_item(rsp);
         end

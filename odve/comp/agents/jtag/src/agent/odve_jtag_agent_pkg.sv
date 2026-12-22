@@ -21,10 +21,9 @@ package odve_jtag_agent_pkg;
     // Functional coverage (doc/fcov-plan.md 4.1), sampled by the monitor.
     // odve_jtag_cg: one sample per completed operation (reset or scan);
     //   kind 0 reset / 1 IR scan / 2 DR scan, len = scan length, instr = the
-    //   instruction in effect in the TAP nearest TDI (tap[0] of a chain: the
-    //   last 4 bits shifted into the IR, topped up with Capture-IR bits for a
-    //   scan shorter than 4 - the monitor does not know the other TAPs' IR
-    //   lengths, so it does not attribute instructions to them),
+    //   instruction of the TAP nearest TDI (tap 0) after the operation, as
+    //   decoded with the chain description (cfg.tap_ir_len) - BYPASS (all
+    //   ones in that TAP's IR length) is 15, other codes >= 15 are 14,
     //   npause = pauses in the scan, idle = Run-Test/Idle cycles before it,
     //   trst = reset through TRST_n.
     // odve_jtag_fsm_cg: one sample per rising TCK (and per TRST_n), state =
@@ -33,7 +32,18 @@ package odve_jtag_agent_pkg;
     //   (state, TMS) arcs of the TAP controller, transcribed from the IEEE
     //   1149.1 state diagram (Figure 6-1) - not from odve_jtag_next(): an arc
     //   the agent computed wrongly lands outside every bin and shows as a hole.
+    // odve_jtag_instr_cg: after every IR scan, one sample per TAP of the
+    //   chain: tap = its index (0 nearest TDI), instr = its new instruction
+    //   (coded as in odve_jtag_cg); the cross says which TAP got which
+    //   instruction, so a chain's second TAP is covered on its own.
 `ifdef ODVE_COV_NATIVE
+    covergroup odve_jtag_instr_cg with function sample(int tap, int instr);
+        cp_tap:   coverpoint tap   { bins tap0 = {0}; bins tap1 = {1}; }   // the TB's longest chain has two TAPs
+        cp_instr: coverpoint instr { bins extest = {0}; bins sample = {1}; bins idcode = {2}; bins user = {8};
+                                     bins bypass = {15}; bins unassigned = {[3:7], [9:14]}; }
+        x_tap_instr: cross cp_tap, cp_instr;
+    endgroup
+
     covergroup odve_jtag_cg with function sample(int kind, int len, int instr, int npause, int idle, int trst);
         cp_kind:  coverpoint kind  { bins reset = {0}; bins ir = {1}; bins dr = {2}; }
         cp_len:   coverpoint len   { bins zero = {0}; bins one = {1}; bins short_ = {2, 3, [5:7]}; bins ir4 = {4};

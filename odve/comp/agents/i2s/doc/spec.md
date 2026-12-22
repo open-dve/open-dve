@@ -159,7 +159,7 @@ can detect, and the agent does:
 |---|---|
 | WS at a level the frame position does not allow (glitch, early/late edge) | `I2S_WS` |
 | frame start after the wrong number of SCK periods / no frame start after N periods (constant frame length) | `I2S_FRAME` |
-| SD/WS unknown at a rising edge | `I2S_X` |
+| SCK unknown at a rising edge, SD/WS unknown at a rising edge, an output enable unknown out of reset | `I2S_X` |
 | 1 outside the word bits of a slot | `I2S_PAD` |
 | mono frame with left != right | `I2S_MONO` |
 | SCK duty < 0.35 T, set-up < 0.2 T | `I2S_TIMING` |
@@ -167,6 +167,12 @@ can detect, and the agent does:
 
 After `I2S_WS`/`I2S_FRAME` the monitor drops the frame in progress and
 resynchronises on the next frame start (the DUT's receiver does the same).
+
+Reset: UM11732 defines none. In this agent a bus reset (`rst_n`, the
+interface's reset input) at any time drops the frame in progress at the
+transmitter, stops a controller's SCK/WS until it ends (framing then
+restarts as at power-up) and makes targets and the monitor discard the
+partial frame and resynchronise on the next frame start - not an error.
 
 ## 7. Modelled / not modelled
 

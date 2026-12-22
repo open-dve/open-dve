@@ -26,7 +26,8 @@ class env extends uvm_env;
         cfg = odve_jtag_cfg::type_id::create("cfg");
         cfg.role   = ODVE_JTAG_MASTER;
         cfg.vif    = vif;
-        cfg.ir_len = 4 * cc_o.n_taps();
+        for (int unsigned k = 0; k < cc_o.n_taps(); k++) cfg.tap_ir_len.push_back(cc_o.ir_len(k));
+        cfg.ir_len = cfg.chain_ir_len();
         uvm_config_db#(odve_jtag_cfg)::set(this, "agt", "cfg", cfg);
         agt = odve_jtag_agent::type_id::create("agt", this);
 
@@ -38,6 +39,7 @@ class env extends uvm_env;
             cfg_s.vif            = vif;
             cfg_s.idcode         = cc_o.idcode(0);
             cfg_s.pins           = cc_o.pins(0);
+            cfg_s.tap_ir_len     = '{cc_o.ir_len(0)};
             cfg_s.err_tdo_oe     = (cc_o.err == "oe");
             cfg_s.err_ir_capture = (cc_o.err == "ircap");
             cfg_s.err_tdo_edge   = (cc_o.err == "edge");
@@ -51,6 +53,8 @@ class env extends uvm_env;
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.jtag_imp);
         scb_o.vif  = cfg.vif;
+        if (!uvm_config_db#(virtual jtag_pins_if)::get(this, "", "pins_vif", scb_o.pins_vif))
+            `uvm_fatal(get_name(), "no virtual jtag_pins_if 'pins_vif' in uvm_config_db (set it from top)")
         scb_o.mon  = agt.mon;
         scb_o.mdrv = agt.drv;
         if (agt_s != null) scb_o.sdrv = agt_s.slv_drv;
@@ -58,6 +62,7 @@ class env extends uvm_env;
             odve_jtag_tap_model m = odve_jtag_tap_model::type_id::create($sformatf("tap%0d", k));
             m.idcode = cc_o.idcode(k);
             m.pins   = cc_o.pins(k);
+            m.ir_len = cc_o.ir_len(k);
             scb_o.taps.push_back(m);
         end
     endfunction

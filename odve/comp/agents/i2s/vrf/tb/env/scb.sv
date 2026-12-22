@@ -41,6 +41,18 @@
 //      tells a processed all-zero frame from an idle window, which look the
 //      same on the pins.
 //
+// Bus reset (rst_n low mid-traffic, i2s_reset_test): everything in flight
+// is flushed when rst_n falls - port A driver frames not yet seen (their
+// window cannot complete; counted in rst_drop_a), port B frames still
+// waiting for the port A timing (rst_drop_b), the DUT model's ready queue,
+// buffer and counters (back to their reset values 0, like the DUT's) and
+// the port B window timing. Driver frames loaded while rst_n is low are
+// dropped too. When rst_n rises a new epoch starts exactly like the start
+// of the run (first-frame alignment on both ports, frames the DUT receives
+// before the port A monitor synchronises), and one clk later the DUT's
+// counters must read 0 (SCB_CNT): the DUT is back in its reset state.
+// match_a_ep / match_b_ep count the frames checked since the last reset.
+//
 // With check = 0 (negative tests) nothing is reported: port A frames are
 // still paired by time and counted when equal; on port B the non-zero
 // frames are matched against the predictions in order, resynchronising on
@@ -64,6 +76,7 @@ class scb extends uvm_component;
     int unsigned       n_per   = 64;   // SCK periods per frame
     bit                rx_master = 0;  // the DUT controls port A
     bit                tx_master = 1;  // the DUT controls port B
+    virtual odve_i2s_if a_vif;         // for rst_n (set by env)
 
     // DUT clock, measured in run_phase
     realtime           clk_t0 = -1, clk_per = 10, t_rst = 0;
@@ -84,6 +97,10 @@ class scb extends uvm_component;
     int unsigned n_sent = 0, n_sent_idle = 0, n_a = 0, n_b = 0;
     int unsigned match_a = 0, idle_a = 0, pre_a = 0, lost_a = 0;
     int unsigned match_b = 0, idle_b = 0, n_err_b = 0, n_cnt_err = 0, pre_dut = 0;
+    // bus resets
+    bit          in_reset = 0;
+    int unsigned n_resets = 0, epoch = 0, n_a_ep = 0, match_a_ep = 0, match_b_ep = 0;
+    int unsigned rst_drop_a = 0, rst_drop_b = 0, rst_drop_sent = 0;
 
     function new(string name = "scb", uvm_component parent = null);
         super.new(name, parent);
@@ -98,6 +115,12 @@ class scb extends uvm_component;
 
     virtual task run_phase(uvm_phase phase);
         realtime t;
+        if (a_vif != null) begin
+            wait (a_vif.rst_n === 1'b1);
+            fork
+                watch_reset();
+            join_none
+        end
         if (dcfg == null) return;
         wait (dcfg.rst_n === 1'b1);
         t_rst = $realtime;
@@ -107,6 +130,52 @@ class scb extends uvm_component;
         clk_per = $realtime - t;
         clk_t0  = t;
     endtask
+
+    task watch_reset();
+        forever begin
+            @(negedge a_vif.rst_n);
+            reset_assert();
+            wait (a_vif.rst_n === 1'b1);
+            reset_release();
+            if (dcfg != null && check) begin
+                @(posedge dcfg.clk);
+                #1;
+                check_counters($sformatf("1 clk after the reset released at %0t", t_rst), dcfg.cnt_rx, dcfg.cnt_tx, dcfg.cnt_overrun);
+            end
+        end
+    endtask
+
+    function void reset_assert();
+        n_resets++;
+        in_reset = 1;
+        rst_drop_a += q_a.size();
+        q_a.delete();
+        q_a_t.delete();
+        if (has_dut) begin
+            if (check && n_a_ep > 0) flush_b();     // frames seen before the reset, with the model as it was
+            rst_drop_b += pend_b.size();
+            pend_b.delete();
+            pend_b_t.delete();
+            pend_b_cnt.delete();
+            rdy_q.delete();
+            rdy_t.delete();
+            q_b.delete();
+            obuf_valid = 0;
+            m_rx = 0; m_tx = 0; m_ovr = 0;
+            l_next = -1;
+        end
+        `uvm_info(get_name(), $sformatf("bus reset %0d at %0t: expectations flushed, DUT model back to its reset state", n_resets, $realtime), UVM_MEDIUM)
+    endfunction
+
+    function void reset_release();
+        in_reset     = 0;
+        t_rst        = $realtime;
+        t_first_load = -1;
+        epoch++;
+        n_a_ep     = 0;
+        match_a_ep = 0;
+        match_b_ep = 0;
+    endfunction
 
     static function bit [31:0] negsat(bit [31:0] v, int unsigned w);
         bit [31:0] m   = (w >= 32) ? 32'hFFFF_FFFF : ((32'h1 << w) - 1);
@@ -135,6 +204,10 @@ class scb extends uvm_component;
 
     // ------------------------------------------------------------- port A
     function void write_sent(odve_i2s_item tr);
+        if (in_reset) begin
+            rst_drop_sent++;
+            return;
+        end
         if (tr.idle) n_sent_idle++; else n_sent++;
         if (t_first_load < 0) t_first_load = $realtime;
         q_a.push_back(tr);
@@ -144,6 +217,7 @@ class scb extends uvm_component;
     function void write_a(odve_i2s_item tr);
         realtime t_load = $realtime - (n_per - 0.5) * t_sck;   // when the driver loaded this window
         n_a++;
+        n_a_ep++;
         // driver frames whose window has passed unseen
         while (q_a_t.size() > 0 && q_a_t[0] < t_load && !near(q_a_t[0], t_load)) begin
             odve_i2s_item e = q_a.pop_front();
@@ -161,6 +235,7 @@ class scb extends uvm_component;
             end else if (e.idle) idle_a++;
             else begin
                 match_a++;
+                match_a_ep++;
                 `uvm_info(get_name(), $sformatf("port A: frame %s ok", tr.convert2string()), UVM_HIGH)
             end
         end else if ((t_first_load < 0 || t_load < t_first_load) && tr.is_zero()) begin
@@ -170,7 +245,7 @@ class scb extends uvm_component;
         end
         if (!has_dut) return;
         if (check) begin
-            if (n_a == 1) begin
+            if (n_a_ep == 1) begin
                 // whole windows before this one, after reset: received by the DUT, unseen by the monitor
                 for (int k = int'($floor(($realtime - t_rst) / (n_per * t_sck))); k >= 1; k--) begin
                     realtime tv = $realtime - k * n_per * t_sck;
@@ -248,7 +323,7 @@ class scb extends uvm_component;
         pend_b.push_back(tr);
         pend_b_t.push_back($realtime);
         pend_b_cnt.push_back({dcfg.cnt_rx, dcfg.cnt_tx, dcfg.cnt_overrun});
-        if (n_a > 0) flush_b();
+        if (n_a_ep > 0) flush_b();
     endfunction
 
     function void flush_b();
@@ -263,7 +338,9 @@ class scb extends uvm_component;
         odve_i2s_item s;
         if (l_next < 0) begin
             // windows before the first one the monitor saw (it was not synchronised yet)
-            for (int k = int'($floor(l / (n_per * t_sck))); k >= 1; k--) void'(load_at(l - k * n_per * t_sck));
+            // (since time 0 in the first epoch, as before; since the reset release after a bus reset)
+            realtime t_base = (epoch == 0) ? 0 : t_rst;
+            for (int k = int'($floor((l - t_base) / (n_per * t_sck))); k >= 1; k--) void'(load_at(l - k * n_per * t_sck));
         end else begin
             while (l > l_next && !near(l, l_next)) begin
                 n_err_b++;
@@ -284,6 +361,7 @@ class scb extends uvm_component;
             `uvm_error(get_name(), $sformatf("port B: frame %s, expected %s", tr.convert2string(), s.convert2string()))
         end else begin
             match_b++;
+            match_b_ep++;
             `uvm_info(get_name(), $sformatf("port B: frame %s ok", tr.convert2string()), UVM_HIGH)
         end
         ready_upto(t_pub);
@@ -298,6 +376,7 @@ class scb extends uvm_component;
         if (idx.size() == 0) return;
         repeat (idx[0] + 1) void'(q_b.pop_front());
         match_b++;
+        match_b_ep++;
     endfunction
 
     // frames the driver loaded whose window ended before now and never came
@@ -338,5 +417,8 @@ class scb extends uvm_component;
         if (has_dut)
             `uvm_info(get_name(), $sformatf("port B: %0d observed, %0d frames and %0d idle windows matched; DUT model rx/tx/overrun %0d/%0d/%0d (%0d received before the port A monitor synchronised)%s",
                       n_b, match_b, idle_b, m_rx, m_tx, m_ovr, pre_dut, check ? "" : " (checks off)"), UVM_LOW)
+        if (n_resets > 0)
+            `uvm_info(get_name(), $sformatf("%0d bus reset(s): flushed %0d port A driver frames in flight, %0d loaded during reset, %0d port B frames; since the last reset %0d port A and %0d port B frames matched",
+                      n_resets, rst_drop_a, rst_drop_sent, rst_drop_b, match_a_ep, match_b_ep), UVM_LOW)
     endfunction
 endclass : scb

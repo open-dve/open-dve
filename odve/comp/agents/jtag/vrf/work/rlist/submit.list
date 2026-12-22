@@ -29,3 +29,9 @@ jtag_arc_mem      : TESTNAME=tap_arc_test RUN_OPTS+=+jtag_slave=mem
 jtag_arc_seq      : TESTNAME=tap_arc_test RUN_OPTS+=+jtag_slave=seq
 jtag_arc_chain    : TESTNAME=tap_arc_test RUN_OPTS+=+jtag_slave=chain
 jtag_err_edge     : TESTNAME=err_test RUN_OPTS+=+jtag_slave=mem RUN_OPTS+=+jtag_err=edge
+jtag_reset_mem    : TESTNAME=reset_test RUN_OPTS+=+jtag_slave=mem
+jtag_reset_chain  : TESTNAME=reset_test RUN_OPTS+=+jtag_slave=chain
+jtag_bsr_chain    : TESTNAME=bsr_test RUN_OPTS+=+jtag_slave=chain
+jtag_user_chain   : TESTNAME=user_test RUN_OPTS+=+jtag_slave=chain
+jtag_x            : TESTNAME=x_test
+jtag_x_chain      : TESTNAME=x_test RUN_OPTS+=+jtag_slave=chain

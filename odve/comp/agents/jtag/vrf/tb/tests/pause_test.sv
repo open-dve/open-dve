@@ -17,8 +17,11 @@ class pause_test extends base_test;
         int unsigned len = 32 * n_taps;
         super.run_phase(phase);
         phase.raise_objection(this);
-        op = '0;
-        for (int unsigned t = 0; t < n_taps; t++) op |= odve_jtag_vec_t'(ODVE_JTAG_USERDATA) << (4 * t);
+        begin
+            bit [31:0] c [$];
+            for (int unsigned t = 0; t < n_taps; t++) c.push_back(ODVE_JTAG_USERDATA);
+            op = ir_vec(c);
+        end
         ir(op, 0, 2, 3);                          // IR scan paused after 2 bits
         for (int i = 0; i < 6; i++) begin
             int unsigned at = (i == 0) ? 1 : (i == 1) ? 5 : (i == 2) ? 16 : (i == 3) ? len - 1 : (i == 4) ? len : rng.urand(1, len);
@@ -29,7 +32,7 @@ class pause_test extends base_test;
             expect_ok(32'(tdo) == prev, $sformatf("paused at bit %0d: read 0x%08h, expected 0x%08h", at, 32'(tdo), prev));
             prev = v;
         end
-        ir(op, 0, 4 * n_taps, 2, 1);              // IR paused after its last bit: Exit2-IR -> Update-IR
+        ir(op, 0, ir_total, 2, 1);              // IR paused after its last bit: Exit2-IR -> Update-IR
         dr('0, len, tdo);
         expect_ok(32'(tdo) == prev, $sformatf("after an IR scan paused at its end: read 0x%08h, expected 0x%08h", 32'(tdo), prev));
         phase.drop_objection(this);

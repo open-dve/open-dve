@@ -18,7 +18,12 @@ that it is idle (pipeline latency of the synchronisers, idle windows,
 overruns); every port B frame is compared, windows must follow each other
 without gaps; **SCB-CNT** = at every port B frame and at the end, the DUT's
 `cnt_rx`/`cnt_tx`/`cnt_overrun` must equal the model's (`SCB_CNT`) - the
-check that tells a processed all-zero frame from an idle window.
+check that tells a processed all-zero frame from an idle window;
+**SCB-RST** = at every bus reset (`rst_n` falling) the scoreboard flushes
+its port A / port B expectations and its DUT model goes back to the reset
+state (buffer empty, counters 0); one clk after `rst_n` rises the DUT's
+counters must read 0 (`SCB_CNT`), and from then on every frame is checked
+as at the start of the run.
 
 | ID | Requirement | Source | Verified by |
 |---|---|---|---|
@@ -44,15 +49,17 @@ check that tells a processed all-zero frame from an idle window.
 | REQ-I2S-020 | The transmitter agent can source frames autonomously (no sequence) as well as from a sequence. | agent feature | `i2s_gen`, `i2s_tgt_gen`: SCB-A/SCB-B on the generated frames |
 | REQ-I2S-021 | DUT: output slot k = -(input slot k^1) in word-length two's complement, -full scale saturating to +full scale. | vrf/dut/dut.sv | SCB-B in all DUT runs; saturation: `i2s_corner_*` (`cp_val.neg_min`) |
 | REQ-I2S-022 | DUT receiver and transmitter each work as clock controller and as clock target. | UM11732 2 | receiver target: default runs; receiver controller: `i2s_tgt_*`, `i2s_dut_clk`; transmitter controller: default runs, `i2s_dut_clk`; transmitter target: `i2s_tgt_*`, `i2s_agt_clk`, `i2s_timing_err` (SCB-B) |
-| REQ-I2S-023 | SD and WS are never X/Z at a sampling edge. | spec.md 6 | monitor `I2S_X` in every run (positive only: X is never injected) |
+| REQ-I2S-023 | SCK, SD and WS are never X/Z at a sampling edge, and no output enable is X/Z out of reset; the monitor checks before converting to 2-state. | spec.md 6 | monitor `I2S_X` in every run; negative: `i2s_x` - X on the DUT's port B SD for one SCK period, 3 times: exactly 3 `I2S_X` required (expected vs detected compared; ModelSim only - Verilator is 2-state, the run reports the skip) |
 | REQ-I2S-024 | Transmitter delay tdtr <= 0.8 T, transmitter hold thtr >= 0, receiver hold thr >= 0, clock rise time tRC <= 0.15 Ttr. | UM11732 Table 3, Figure 4 | **not verified** (zero-time edges; tdtr is implied by REQ-I2S-014 for a 50 % clock, but not checked on its own) |
 | REQ-I2S-025 | Output/input voltage levels. | UM11732 5 | **not verified** (logic-level model) |
 | REQ-I2S-026 | MCLK as the system clock of the devices. | spec.md 2 | **not verified** (MCLK is a free-running signal on the interface, unused) |
+| REQ-I2S-028 | A bus reset (`rst_n`) at any point of a frame - frame start / frame sync, middle of a slot, last bits of the frame - resets the DUT (buffer, counters) and both buses: the transmitter drops its frame in progress (`item.aborted`), a controller stops SCK/WS and restarts framing after the reset, targets and monitors resynchronise on the next frame start without reporting an error (partial frame discarded); afterwards traffic is received and processed normally. | spec.md 6 (TB behaviour; UM11732 defines no reset) | `i2s_reset`, `i2s_reset_tgt`, `i2s_reset_tdm`, `i2s_reset_lj`, `i2s_reset_loop` (`i2s_reset_test`, 3 resets per run at the three positions, every clock-controller combination): SCB-RST, then SCB-A/SCB-B/SCB-CNT on all frames after each reset (>= 6 checked on each port between resets), the test requires 3 resets seen and frames matched on both ports after the last one; any monitor error fails the run. Checked by mutation: a DUT whose reset leaves the output buffer marked full fails at the first frame after the first reset (`SCB_CNT`) |
 | REQ-I2S-027 | All-zero samples are data (digital silence): a frame of zeros is received, processed and transmitted like any other, distinguishable from an idle window only by the DUT's frame counters. | derived (UM11732 3.1: two's complement, 0 is a valid sample) | `i2s_zero`, `i2s_zero_tgt`, `i2s_zero_loop`, `i2s_alt`, `i2s_alt_tdm`, `i2s_silence`, `i2s_silence_dclk`, `i2s_impulse`, `i2s_impulse_rj`: SCB-A, SCB-B, SCB-CNT |
 
-Summary: 27 requirements; 23 verified by `submit` runs (REQ-I2S-001, -013,
--018 and -023 only in the passing direction: the violation is never
-injected), 4 not verified (REQ-I2S-007, -024, -025, -026).
+Summary: 28 requirements; 24 verified by `submit` runs (REQ-I2S-001, -013
+and -018 only in the passing direction: the violation is never injected;
+REQ-I2S-023's failing path on ModelSim only), 4 not verified (REQ-I2S-007,
+-024, -025, -026).
 
 ## Traceability: requirement -> submit runs
 
@@ -80,8 +87,9 @@ injected), 4 not verified (REQ-I2S-007, -024, -025, -026).
 | REQ-I2S-020 | `i2s_gen`, `i2s_tgt_gen` |
 | REQ-I2S-021 | all DUT runs; `i2s_corner_*` |
 | REQ-I2S-022 | default runs, `i2s_tgt_*`, `i2s_dut_clk`, `i2s_agt_clk`, `i2s_timing_err` |
-| REQ-I2S-023 | all |
+| REQ-I2S-023 | all; `i2s_x` (negative, ModelSim) |
 | REQ-I2S-024 | - (not verified) |
 | REQ-I2S-025 | - (not verified) |
 | REQ-I2S-026 | - (not verified) |
 | REQ-I2S-027 | `i2s_zero`, `i2s_zero_tgt`, `i2s_zero_loop`, `i2s_alt`, `i2s_alt_tdm`, `i2s_silence`, `i2s_silence_dclk`, `i2s_impulse`, `i2s_impulse_rj` |
+| REQ-I2S-028 | `i2s_reset`, `i2s_reset_tgt`, `i2s_reset_tdm`, `i2s_reset_lj`, `i2s_reset_loop` |
