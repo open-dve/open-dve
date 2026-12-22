@@ -24,6 +24,7 @@ package test_pkg;
     `include "chain_test.sv"
     `include "err_test.sv"
     `include "tap_arc_test.sv"
+    `include "x_test.sv"
 endpackage
 
 `endif

@@ -65,6 +65,7 @@ class env extends uvm_env;
         end
         scb_o = scb::type_id::create("scb_o", this);
         scb_o.check   = tc.scb_check;
+        scb_o.a_vif   = a_vif;
         scb_o.has_dut = tc.has_dut();
         if (tc.has_dut()) scb_o.dcfg = dcfg;
         scb_o.t_sck     = 2 * tc.sck_half_ns;

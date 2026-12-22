@@ -17,6 +17,8 @@ class odve_i2s_item extends uvm_sequence_item;
     int unsigned   gap = 0;        // transmitter: idle (all-zero) frames sent before this one
     bit            idle = 0;       // published by a transmitter driver: an idle frame it put on the
                                    // bus (no data pending) - all-zero, like digital silence
+    bit            aborted = 0;    // set by the transmitter driver on the item whose frame a bus
+                                   // reset (rst_n) cut short: the frame never completed
 
     // user_randomize() knobs
     odve_rand      rng;
