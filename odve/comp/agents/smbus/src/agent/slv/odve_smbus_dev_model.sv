@@ -26,6 +26,9 @@
 //     (ERR_OTHER) drops the message
 //   * SMBALERT#: `alert`; while it is set the device answers the ARA with
 //     its address and releases `alert` once that byte has been read
+//   * bus reset (bus_reset(), from the i2c slave driver when rst_n falls):
+//     the message in progress is forgotten, SMBALERT# released, and the
+//     device hook dev_reset() restores its power-on state
 class odve_smbus_dev_model extends odve_i2c_slv_model;
     `uvm_object_utils(odve_smbus_dev_model)
 
@@ -59,6 +62,15 @@ class odve_smbus_dev_model extends odve_i2c_slv_model;
     virtual function void quick(bit rw); endfunction
     virtual function void error(int code); endfunction
     virtual function int unsigned max_block(); return 32; endfunction
+    virtual function void dev_reset(); endfunction       // the device's registers to their reset values
+
+    virtual function void bus_reset();
+        crc = 8'h00; wcnt = 0; rcnt = 0; err_mask = 0; bad = 0; cmd_valid = 0;
+        rd_start = 0; ara = 0; rd_seg = 0; rsp_ok = 0; exp_len = 0;
+        wbuf.delete(); rsp.delete();
+        alert = 0;
+        dev_reset();
+    endfunction
 
     // ---- engine ------------------------------------------------------------
     virtual function bit claims(bit [6:0] a7);
@@ -197,6 +209,7 @@ endclass
 //   Quick Command: STATUS.QUICK = the R/W# bit
 //   Errors: unsupported/invalid -> CMD_ERR, bad PEC -> PEC_ERR, both assert
 //   SMBALERT#; a clock-low timeout -> TMO.
+//   Bus reset: every register 0, block empty, STATUS 80h, SMBALERT# released.
 class odve_smbus_ref_model extends odve_smbus_dev_model;
     `uvm_object_utils(odve_smbus_ref_model)
 
@@ -207,8 +220,14 @@ class odve_smbus_ref_model extends odve_smbus_dev_model;
 
     function new(string name = "odve_smbus_ref_model");
         super.new(name);
+        dev_reset();
+    endfunction
+
+    virtual function void dev_reset();
         foreach (bregs[i]) bregs[i] = 8'h00;
         foreach (wregs[i]) wregs[i] = 16'h0000;
+        blk.delete();
+        {st_tmo, st_quick, st_alert_req, st_cmd_err, st_pec_err} = '0;
     endfunction
 
     function bit [7:0] status();

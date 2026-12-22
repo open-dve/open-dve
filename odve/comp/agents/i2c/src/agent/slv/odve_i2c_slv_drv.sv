@@ -8,6 +8,10 @@
 // and transmits bytes, and stretches SCL after an acknowledge when told to.
 // Optionally it releases the bus and resets after SCL has been low for
 // cfg.t_timeout cycles (SMBus tTIMEOUT).
+// Bus reset (rst_n low): everything released at once, the transfer in
+// progress forgotten (no STOP event), and - when rst_n falls after having
+// been released, i.e. not for the power-on reset - one I2C_EV_RESET event
+// so the model (MEM) or the responding sequence (SEQ) resets its state.
 //
 // What to answer comes from a model, per event (odve_i2c_slv_item):
 //   ODVE_I2C_SLV_MEM  cfg.model.handle(ev) - the model lives in the driver
@@ -23,7 +27,7 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
 
     typedef enum { S_IDLE, S_RX, S_RX_ACK, S_TX, S_TX_ACK, S_WAIT } state_e;
 
-    int unsigned n_events = 0, n_timeouts = 0;
+    int unsigned n_events = 0, n_timeouts = 0, n_resets = 0;
 
     protected state_e      st = S_IDLE;
     protected bit          busy, first, a10_hdr, matched10, addressed, in_xfer, ack_q, tx_next, restart, inbyte;
@@ -54,7 +58,8 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
         odve_i2c_slv_item rsp;
         n_events++;
         if (cfg.slv_mode == ODVE_I2C_SLV_MEM) begin
-            cfg.model.handle(ev);
+            if (ev.ev == I2C_EV_RESET) cfg.model.bus_reset();
+            else                       cfg.model.handle(ev);
         end else begin
             req_port.write(ev);
             seq_item_port.get_next_item(rsp);
@@ -150,7 +155,7 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
     endtask
 
     virtual task run_phase(uvm_phase phase);
-        bit scl, sda, pscl = 1, psda = 1, rise, fall, start_c, stop_c;
+        bit scl, sda, pscl = 1, psda = 1, rise, fall, start_c, stop_c, was_up = 0;
         release_all();
         forever begin
             @(posedge vif.clk);
@@ -158,10 +163,18 @@ class odve_i2c_slv_drv extends uvm_driver #(odve_i2c_slv_item);
             sda = (vif.sda === 1'b1);
             if (vif.rst_n !== 1'b1) begin
                 release_all();
-                busy = 0; st = S_IDLE; in_xfer = 0; matched10 = 0;
+                busy = 0; st = S_IDLE; in_xfer = 0; matched10 = 0; lowcnt = 0;
                 pscl = scl; psda = sda;
+                if (was_up) begin
+                    odve_i2c_slv_item ev = odve_i2c_slv_item::type_id::create("ev");
+                    ev.ev = I2C_EV_RESET;
+                    n_resets++;
+                    respond(ev);
+                end
+                was_up = 0;
                 continue;
             end
+            was_up = 1;
             rise    = scl && !pscl;
             fall    = !scl && pscl;
             start_c = scl && pscl && psda && !sda;

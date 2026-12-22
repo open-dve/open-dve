@@ -16,3 +16,8 @@ smbus_pec_seq      : TESTNAME=smbus_pec_test     RUN_OPTS+=+smbus_slave=seq
 smbus_alert_seq    : TESTNAME=smbus_alert_test   RUN_OPTS+=+smbus_slave=seq
 smbus_timeout_seq  : TESTNAME=smbus_timeout_test RUN_OPTS+=+smbus_slave=seq
 smbus_overread_mem : TESTNAME=smbus_overread_test RUN_OPTS+=+smbus_slave=mem
+smbus_reset        : TESTNAME=smbus_reset_test
+smbus_reset_mem    : TESTNAME=smbus_reset_test   RUN_OPTS+=+smbus_slave=mem
+smbus_reset_seq    : TESTNAME=smbus_reset_test   RUN_OPTS+=+smbus_slave=seq
+smbus_xz           : TESTNAME=smbus_xz_test
+smbus_xz_seq       : TESTNAME=smbus_xz_test      RUN_OPTS+=+smbus_slave=seq

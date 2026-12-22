@@ -26,6 +26,15 @@
 //     SCL clock instead is flagged
 // Timing checks (id I2C_TIMING) against cfg.min_*: tLOW, tHIGH, tHD;STA,
 // tSU;STO, tBUF, in clk cycles.
+// 4-state check (id I2C_XZ, counted in n_xz_err): every sample taken out of
+// reset, before SCL/SDA are turned into bits - SCL or SDA X/Z, and an
+// RTL target's enable (d_*_oe) X, or its output X/Z while enabled (the bus
+// resolution in odve_i2c_if compares those with ===, so an X there would
+// otherwise vanish). One error per episode (the sample the X appears in).
+// On Verilator (2-state) the check never fires.
+// Bus reset (rst_n low): a transfer in flight is discarded without a report
+// and without a protocol error (n_rst_discard counts them), and nothing is
+// sampled for coverage; the reconstruction restarts at the next START.
 class odve_i2c_mon extends uvm_monitor;
     `uvm_component_utils(odve_i2c_mon)
 
@@ -34,6 +43,7 @@ class odve_i2c_mon extends uvm_monitor;
     odve_i2c_cfg        cfg;
 
     int unsigned n_seen = 0, n_bus_err = 0, n_timing_err = 0, n_aborted = 0, n_stretched = 0;
+    int unsigned n_xz_err = 0, n_rst_discard = 0;
 
     `odve_cov_create(odve_i2c_cg)
 
@@ -63,6 +73,19 @@ class odve_i2c_mon extends uvm_monitor;
     function void timing_err(string msg);
         n_timing_err++;
         `uvm_error("I2C_TIMING", msg)
+    endfunction
+
+    function void xz_err(string msg);
+        n_xz_err++;
+        `uvm_error("I2C_XZ", msg)
+    endfunction
+
+    // X/Z on the lines, or on an RTL target's pair (z on its enable = not connected)
+    function bit xz_seen();
+        return $isunknown({vif.scl, vif.sda})
+            || vif.d_scl_oe === 1'bx || vif.d_sda_oe === 1'bx
+            || (vif.d_scl_oe === 1'b1 && $isunknown(vif.d_scl_o))
+            || (vif.d_sda_oe === 1'b1 && $isunknown(vif.d_sda_o));
     endfunction
 
     function void new_segment();
@@ -194,17 +217,27 @@ class odve_i2c_mon extends uvm_monitor;
     endfunction
 
     virtual task run_phase(uvm_phase phase);
-        bit scl, sda, pscl = 1, psda = 1, rise, fall, start_c, stop_c, ack;
+        bit scl, sda, pscl = 1, psda = 1, rise, fall, start_c, stop_c, ack, xz, pxz = 0;
         int unsigned lowcnt = 0, hicnt = 0, idle = 0;
         forever begin
             @(posedge vif.clk);
-            scl = (vif.scl === 1'b1);
-            sda = (vif.sda === 1'b1);
             if (vif.rst_n !== 1'b1) begin
-                busy = 0; segs.delete(); seg = null; seen_stop = 0; a10_sel = 0;
-                pscl = scl; psda = sda; lowcnt = 0; hicnt = 0; idle = 0;
+                if (busy) begin
+                    n_rst_discard++;
+                    `uvm_info(get_name(), $sformatf("bus reset inside a transfer: %0d segment(s) discarded", segs.size()), UVM_MEDIUM)
+                end
+                busy = 0; segs.delete(); seg = null; seen_stop = 0; a10_sel = 0; ign = 0; pend_own = 0;
+                aborted = 0; stretched = 0; max_low = 0; hd_cnt = 0;
+                pscl = (vif.scl === 1'b1); psda = (vif.sda === 1'b1); lowcnt = 0; hicnt = 0; idle = 0; pxz = 0;
                 continue;
             end
+            xz = xz_seen();
+            if (xz && !pxz)
+                xz_err($sformatf("X/Z on the bus: SCL=%b SDA=%b, target pair scl %b/%b sda %b/%b (o/oe)",
+                                 vif.scl, vif.sda, vif.d_scl_o, vif.d_scl_oe, vif.d_sda_o, vif.d_sda_oe));
+            pxz = xz;
+            scl = (vif.scl === 1'b1);
+            sda = (vif.sda === 1'b1);
             rise    = scl && !pscl;
             fall    = !scl && pscl;
             start_c = scl && pscl && psda && !sda;

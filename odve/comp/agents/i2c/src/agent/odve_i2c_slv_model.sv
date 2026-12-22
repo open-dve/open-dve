@@ -2,7 +2,9 @@
 // so the same model serves both slave modes: the driver calls it directly
 // (ODVE_I2C_SLV_MEM, cfg.model), or a responding sequence holds it
 // (ODVE_I2C_SLV_SEQ, seq/odve_i2c_slv_model_seq.sv). SMBus/PMBus device
-// models extend this class. handle() answers one event in zero time.
+// models extend this class. handle() answers one event in zero time;
+// bus_reset() is called when the bus reset (rst_n) asserts after power-up -
+// the target drops the transfer in progress and returns to its reset state.
 class odve_i2c_slv_model extends uvm_object;
     `uvm_object_utils(odve_i2c_slv_model)
 
@@ -14,6 +16,10 @@ class odve_i2c_slv_model extends uvm_object;
     // the general call (e.g. the SMBus Alert Response Address while alerting).
     virtual function bit claims(bit [6:0] a7);
         return 0;
+    endfunction
+
+    // rst_n asserted: back to the power-on state (default: nothing to reset)
+    virtual function void bus_reset();
     endfunction
 
     // Default: acknowledge everything, read 0xFF, no stretching.
@@ -34,6 +40,7 @@ endclass
 //     other second byte is NACKed
 //   * register nregs-1 is CTRL: bits [5:0] = SCL stretch, in cycles, after
 //     every acknowledge of a continuing transfer.
+//   * bus reset: registers and pointer back to 0, like the RTL's rst_n.
 class odve_i2c_mem_model extends odve_i2c_slv_model;
     `uvm_object_utils(odve_i2c_mem_model)
 
@@ -51,6 +58,11 @@ class odve_i2c_mem_model extends odve_i2c_slv_model;
         regs = new[nregs];
         foreach (regs[i]) regs[i] = 8'h00;
         ptr = 0;
+    endfunction
+
+    virtual function void bus_reset();
+        sw_reset();
+        in_gc = 0;
     endfunction
 
     function int unsigned stretch_cycles();

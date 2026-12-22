@@ -3,7 +3,8 @@
 // sequencer's req_fifo, lets `model` answer it (default: the register-file
 // odve_i2c_mem_model) and sends the answer back. It never ends: start it in
 // a fork from the test and hold no objection for it. Override respond() in
-// a subclass for a target of your own, or plug in another model.
+// a subclass for a target of your own, or plug in another model. A bus
+// reset event (I2C_EV_RESET) goes to model.bus_reset() instead.
 class odve_i2c_slv_model_seq extends uvm_sequence #(odve_i2c_slv_item);
     `uvm_object_utils(odve_i2c_slv_model_seq)
     `uvm_declare_p_sequencer(odve_i2c_slv_sqr)
@@ -28,7 +29,8 @@ class odve_i2c_slv_model_seq extends uvm_sequence #(odve_i2c_slv_item);
             rsp.ev = req.ev; rsp.addr = req.addr; rsp.addr10 = req.addr10; rsp.rw = req.rw;
             rsp.restart = req.restart; rsp.gc = req.gc; rsp.data = req.data; rsp.idx = req.idx;
             rsp.mack = req.mack; rsp.abort = req.abort; rsp.tmo = req.tmo; rsp.nrd = req.nrd;
-            respond(rsp);
+            if (rsp.ev == I2C_EV_RESET) model.bus_reset();
+            else                        respond(rsp);
             n_resp++;
             start_item(rsp);
             finish_item(rsp);

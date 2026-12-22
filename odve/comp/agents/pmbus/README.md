@@ -23,6 +23,28 @@ command table, model - it derives); the device model extends
 (`i2c/vrf/dut/odve_i2c_tgt_phy.sv`) plus the PMBus command set in
 `vrf/dut/dut.sv`.
 
+## Device profile
+
+The TB device (RTL and `odve_pmbus_dev_model`) is one PMBus device
+profile: 13 commands, pages 0/1, VOUT_MODE 17h (ULINEAR16, N = -9),
+READ_IOUT in LINEAR11, the preferred 10.8/10.9 fault responses with
+SMBALERT#, fixed reset values. `doc/spec.md` "Device profile" separates
+that from what PMBus 1.3.1 mandates for any device, and lists the files to
+replace for another device (RTL, device model, `npages`/`vout_exp`, the
+scoreboard's model, the tests' expected values).
+
+## Bus reset
+
+`rst_n` low in the middle of a command (`pmbus_reset_test`, driven from
+`vrf/tb/top.sv` by the global `uvm_event` `odve_bus_reset`): the host drops
+the command in flight - the i2c driver releases the bus at once, the item
+comes back with `rst_drop = 1` and is counted in `n_dropped`, not
+`n_items`; the monitors discard the partial transfer (no error, no
+coverage sample); the device (RTL, or `dev_reset()` of the model via the
+i2c slave driver's `I2C_EV_RESET`), the scoreboard's model and the
+monitor's tracked PAGE go back to the profile's reset values (PAGE 0,
+defaults on both pages, STATUS_CML 0, SMBALERT# released).
+
 ## Layout
 
 | Path | Contents |
@@ -50,7 +72,9 @@ command table, model - it derives); the device model extends
   `pec_ok`, `rd_excess`; monitor adds `page`,
   `alert`, `raw_wr`/`raw_rd`.
 - Monitor error id `PMB_PROTO`; the SMBus checks (`SMB_PEC`, `SMB_TIMEOUT`,
-  `SMB_SEXT`) and the I2C checks run underneath.
+  `SMB_SEXT`, `SMB_XZ`) and the I2C checks (incl. `I2C_XZ`) run
+  underneath. The PMBus monitor samples no pins itself, so it has no X/Z
+  check of its own.
 
 ## Running
 
@@ -71,9 +95,10 @@ make aclean all run TESTNAME=pmbus_rand_test [VERILATOR=1]
 | `pmbus_fault_test` | unsupported codes, read-only writes, invalid data (register read back unchanged after each), too many bytes, reading 1/3/255/256/257/512 bytes past the PEC (every byte FFh), read at START, STATUS_CML clearing, ARA, CLEAR_FAULTS | 001, 007, 011, 013-016 |
 | `pmbus_pec_test` | all commands with PEC, wrong PEC on every writable command (register unchanged), wrong-PEC CLEAR_FAULTS keeps earlier faults | 012, 015, 017 |
 | `pmbus_rand_test` | 40 random commands, both pages, 5 % invalid | 001, 004, 008, 011, 013 |
+| `pmbus_reset_test` | bus reset inside address, command code, data, PEC, command ACK, read data; then every reset value on both pages, SMBALERT#, the monitor's PAGE | 020 |
 
-`submit.list`: all five on the DUT, `basic/fault/rand` with `mem`,
-`basic/page/fault/pec/rand` with `seq` (13 runs).
+`submit.list`: all six on the DUT, `basic/fault/rand/reset` with `mem`,
+`basic/page/fault/pec/rand/reset` with `seq` (16 runs).
 
 ## Known limitations
 

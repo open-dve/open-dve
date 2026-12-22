@@ -31,6 +31,13 @@ class odve_pmbus_dev_model extends odve_smbus_dev_model;
 
     function new(string name = "odve_pmbus_dev_model");
         super.new(name);
+        dev_reset();
+    endfunction
+
+    // power-on / bus reset values (doc/spec.md "Device profile")
+    virtual function void dev_reset();
+        page = 0;
+        cml  = 0;
         foreach (operation[i])     operation[i]     = 8'h00;
         foreach (on_off_config[i]) on_off_config[i] = 8'h18;
         vout_command[0] = 16'h0200;      // 1.0 V

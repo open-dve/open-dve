@@ -13,6 +13,17 @@
 //     the RTL engine must not wrap back into the response)
 //   * a read cut short (aborted / short message) is still checked for the
 //     bytes that did arrive
+//   * the PEC of every message that carries one, with the scoreboard's own
+//     CRC-8 (not the odve_smbus_pec helper the host, the monitor and the
+//     device model share): table driven, the table built at start-up by
+//     polynomial long division of b * x^8 by x^8 + x^2 + x + 1 and checked
+//     against known answers computed outside the TB; the monitor's verdict
+//     (pec_ok) must agree with it (SCB_PEC), the write decisions use the
+//     scoreboard's own verdict, and a wrong PEC sent by the device on a read
+//     is an error (SCB_PEC; the PEC test injects those and counts them)
+//   * bus reset (rst_n falls after power-up): the model returns to the
+//     device's reset state (registers 0, block empty, STATUS 80h, SMBALERT#
+//     released); the message the reset cut off is never reported
 `uvm_analysis_imp_decl(_smbus)
 
 class scb extends uvm_component;
@@ -25,7 +36,9 @@ class scb extends uvm_component;
     bit [15:0] wregs[4];
     bit [7:0]  blk[$];
     bit        st_tmo, st_quick, st_alert_req, st_cmd_err, st_pec_err, alert;
+    bit [7:0]  crc_tab[256];
     int unsigned n_msg = 0, n_rd_bytes = 0, n_commit = 0, n_err = 0, n_nack_exp = 0, n_excess = 0;
+    int unsigned n_pec_chk = 0, n_rd_pec_bad = 0, n_reset = 0;
 
     function new(string name = "scb", uvm_component parent = null);
         super.new(name, parent);
@@ -34,9 +47,92 @@ class scb extends uvm_component;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         smbus_imp = new("smbus_imp", this);
+        reset_model();
+        build_crc_tab();
+    endfunction
+
+    // the device's reset state
+    function void reset_model();
         foreach (bregs[i]) bregs[i] = 8'h00;
         foreach (wregs[i]) wregs[i] = 16'h0000;
+        blk.delete();
+        {st_tmo, st_quick, st_alert_req, st_cmd_err, st_pec_err, alert} = '0;
     endfunction
+
+    // ---- the scoreboard's own CRC-8 (SMBus 3.3 6.4) ------------------------
+    // crc_tab[b] = (b(x) * x^8) mod (x^8 + x^2 + x + 1): long division of the
+    // 16-bit dividend {b, 00h} by the 9-bit divisor 107h, from the top bit.
+    function void build_crc_tab();
+        bit [15:0] r;
+        bit [7:0]  q[$];
+        for (int b = 0; b < 256; b++) begin
+            r = {8'(b), 8'h00};
+            for (int k = 15; k >= 8; k--) if (r[k]) r = r ^ (16'h0107 << (k - 8));
+            crc_tab[b] = r[7:0];
+        end
+        // known answers (Python, bit-serial CRC-8 poly 07h init 00h): the
+        // CRC-8/SMBUS catalogue check value, the PEC test's two messages, and
+        // single bytes that each select one table row
+        q = '{8'h31, 8'h32, 8'h33, 8'h34, 8'h35, 8'h36, 8'h37, 8'h38, 8'h39}; kat("check value \"123456789\"", q, 8'hF4);
+        q = '{8'h74, 8'h11, 8'h34, 8'h12}; kat("Write Word 3Ah/11h/1234h", q, 8'h70);
+        q = '{8'h74, 8'h11, 8'h75, 8'h34, 8'h12}; kat("Read Word 3Ah/11h -> 1234h", q, 8'h14);
+        q = '{8'h01}; kat("01h", q, 8'h07);
+        q = '{8'h80}; kat("80h", q, 8'h89);
+        q = '{8'hFF}; kat("FFh", q, 8'hF3);
+        q = '{8'h5A, 8'hA5, 8'h00, 8'hFF}; kat("5A A5 00 FF", q, 8'h1B);
+    endfunction
+
+    function bit [7:0] pec_of(bit [7:0] q[$]);
+        bit [7:0] c = 8'h00;
+        foreach (q[i]) c = crc_tab[c ^ q[i]];
+        return c;
+    endfunction
+
+    function void kat(string what, bit [7:0] q[$], bit [7:0] exp);
+        bit [7:0] got = pec_of(q);
+        if (got !== exp) `uvm_fatal("SCB_PEC", $sformatf("scoreboard CRC-8 table wrong: %s -> 0x%02h, expected 0x%02h", what, got, exp))
+    endfunction
+
+    // The message bytes the PEC covers (from the address byte on) and the
+    // PEC on the bus; 0 when the message carries none.
+    function bit pec_msg(odve_smbus_item m, ref bit [7:0] msg[$], output bit [7:0] pec);
+        int n;
+        msg.delete();
+        pec = 8'h00;
+        if (!m.pec_present) return 0;
+        if (m.raw_rd.size() == 0) begin                 // a write: the last byte written is the PEC
+            if (m.raw_wr.size() < 1) return 0;
+            msg.push_back({m.addr, 1'b0});
+            for (int i = 0; i + 1 < m.raw_wr.size(); i++) msg.push_back(m.raw_wr[i]);
+            pec = m.raw_wr[m.raw_wr.size() - 1];
+            return 1;
+        end
+        n = m.raw_rd.size() - m.rd_excess.size() - 1;   // read: response, PEC, excess
+        if (n < 0) return 0;
+        if (!(m.proto inside {SMB_RECV_BYTE, SMB_ARA, SMB_QUICK_R})) begin
+            msg.push_back({m.addr, 1'b0});
+            foreach (m.raw_wr[i]) msg.push_back(m.raw_wr[i]);
+        end
+        msg.push_back({m.addr, 1'b1});
+        for (int i = 0; i < n; i++) msg.push_back(m.raw_rd[i]);
+        pec = m.raw_rd[n];
+        return 1;
+    endfunction
+
+    // every bus reset after power-up: back to the reset state
+    virtual task run_phase(uvm_phase phase);
+        virtual odve_i2c_if b;
+        if (cfg == null || cfg.i2c_vif == null) return;
+        b = cfg.i2c_vif;
+        wait (b.rst_n === 1'b1);
+        forever begin
+            wait (b.rst_n !== 1'b1);
+            n_reset++;
+            reset_model();
+            `uvm_info(get_name(), "bus reset: device model back to its reset state", UVM_MEDIUM)
+            wait (b.rst_n === 1'b1);
+        end
+    endtask
 
     function bit [7:0] status();
         return {1'b1, 2'b00, st_tmo, st_quick, st_alert_req, st_cmd_err, st_pec_err};
@@ -69,9 +165,21 @@ class scb extends uvm_component;
 
     function void write_smbus(odve_smbus_item m);
         odve_smbus_cmd_e k;
-        bit exp_ack, cmd_err, pec_err, rd_unsup;
-        bit [7:0] exp[$];
+        bit exp_ack, cmd_err, pec_err, rd_unsup, pec_good;
+        bit [7:0] exp[$], pmsg[$], pec;
         n_msg++;
+        // the PEC, by the scoreboard's own CRC
+        pec_good = 1;
+        if (pec_msg(m, pmsg, pec)) begin
+            n_pec_chk++;
+            pec_good = (pec_of(pmsg) == pec);
+            if (pec_good != m.pec_ok)
+                err(m, $sformatf("monitor says the PEC is %s, the scoreboard's CRC gives 0x%02h for PEC 0x%02h", m.pec_ok ? "right" : "wrong", pec_of(pmsg), pec));
+            if (!pec_good && m.raw_rd.size() > 0) begin
+                n_rd_pec_bad++;
+                `uvm_error("SCB_PEC", $sformatf("%s: the device sent PEC 0x%02h, expected 0x%02h", m.convert2string(), pec, pec_of(pmsg)))
+            end
+        end
         foreach (m.rd_excess[i]) begin
             n_excess++;
             if (m.rd_excess[i] !== 8'hFF) err(m, $sformatf("byte %0d past the PEC = 0x%02h, expected FFh", i, m.rd_excess[i]));
@@ -118,7 +226,7 @@ class scb extends uvm_component;
             end
             default: begin
                 if (m.proto inside {SMB_BLOCK_WRITE, SMB_BLOCK_PROC_CALL} && m.wcount > 32) cmd_err = 1;
-                if (m.pec_present && !m.pec_ok && m.proto inside {SMB_SEND_BYTE, SMB_WRITE_BYTE, SMB_WRITE_WORD, SMB_BLOCK_WRITE}) pec_err = 1;   // the host's PEC
+                if (m.pec_present && !pec_good && m.proto inside {SMB_SEND_BYTE, SMB_WRITE_BYTE, SMB_WRITE_WORD, SMB_BLOCK_WRITE}) pec_err = 1;   // the host's PEC
             end
         endcase
         exp_ack = !(cmd_err || pec_err) || rd_unsup;
@@ -140,7 +248,7 @@ class scb extends uvm_component;
                 else            chk_prefix(m, exp);
             end
             // writes: only complete messages
-            if (m.complete && !m.pec_present || m.complete && m.pec_ok) begin
+            if (m.complete && !m.pec_present || m.complete && pec_good) begin
                 case (m.proto)
                     SMB_WRITE_BYTE:  begin bregs[m.cmd[2:0]] = m.wdata[0]; n_commit++; end
                     SMB_WRITE_WORD:  begin wregs[m.cmd[1:0]] = {m.wdata[1], m.wdata[0]}; n_commit++; end
@@ -164,7 +272,8 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d messages checked: %0d bytes read, %0d bytes past a PEC, %0d writes carried out, %0d expected NACKs, %0d errors", n_msg, n_rd_bytes, n_excess, n_commit, n_nack_exp, n_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d messages checked: %0d bytes read, %0d bytes past a PEC, %0d writes carried out, %0d expected NACKs, %0d PECs recomputed (%0d wrong device PECs), %0d bus resets, %0d errors",
+                                        n_msg, n_rd_bytes, n_excess, n_commit, n_nack_exp, n_pec_chk, n_rd_pec_bad, n_reset, n_err), UVM_LOW)
         if (n_msg == 0) `uvm_error(get_name(), "no SMBus messages observed")
     endfunction
 endclass : scb

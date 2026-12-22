@@ -11,6 +11,21 @@ module top;
         rst_n = 1'b1;
     end
 
+    // Bus reset in the middle of traffic (reset_test): the global uvm_event
+    // "odve_bus_reset" asserts rst_n for RST_CYC cycles, changed at a falling
+    // clock edge so every posedge sampler sees a clean level.
+    localparam int unsigned RST_CYC = 8;
+    initial begin
+        uvm_event rst_ev;
+        rst_ev = uvm_event_pool::get_global("odve_bus_reset");
+        forever begin
+            rst_ev.wait_trigger();
+            @(negedge clk) rst_n = 1'b0;
+            repeat (RST_CYC) @(negedge clk);
+            rst_n = 1'b1;
+        end
+    end
+
     odve_i2c_if   i2c_if   (.clk(clk), .rst_n(rst_n));   // SMBCLK / SMBDAT
     odve_smbus_if smbus_if (.clk(clk), .rst_n(rst_n));   // SMBALERT#
 

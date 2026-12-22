@@ -42,6 +42,7 @@ class odve_smbus_item extends uvm_sequence_item;
     bit [7:0]          raw_wr[$];        // monitor: every byte written after the address (command, count, data, PEC ...)
     bit [7:0]          raw_rd[$];        // monitor: every byte read (count, data, PEC ...)
     bit [7:0]          rd_excess[$];     // bytes read after the PEC (an over-read; a device sends FFh)
+    bit                rst_drop  = 0;    // master: the bus reset cut the message off; dropped, results partial
 
     // ---- knobs of user_randomize() -----------------------------------------
     odve_rand          rng;
@@ -123,6 +124,7 @@ class odve_smbus_item extends uvm_sequence_item;
         if (timeout) s = {s, " TIMEOUT"};
         if (aborted) s = {s, " ABORTED"};
         if (alert)   s = {s, " ALERT"};
+        if (rst_drop) s = {s, " RESET-DROPPED"};
         return s;
     endfunction
 
@@ -136,6 +138,6 @@ class odve_smbus_item extends uvm_sequence_item;
         rdata = o.rdata; count = o.count; wcount = o.wcount; addr_ack = o.addr_ack; ack = o.ack; nack_byte = o.nack_byte;
         pec_present = o.pec_present; pec_rx = o.pec_rx; pec_ok = o.pec_ok; complete = o.complete;
         timeout = o.timeout; aborted = o.aborted; alert = o.alert; nbytes = o.nbytes;
-        raw_wr = o.raw_wr; raw_rd = o.raw_rd;
+        raw_wr = o.raw_wr; raw_rd = o.raw_rd; rst_drop = o.rst_drop;
     endfunction
 endclass

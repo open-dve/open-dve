@@ -36,7 +36,10 @@ it) - `vrf/list/fl_tb.f` lists it first, as must any TB that uses the agent.
   `nrd`; a NACK ends only that segment, the next follows after Sr, results go
   into each segment. `rd_count_hdr`/`rd_extra` read
   a count-prefixed block (SMBus). Error injection: `abort_byte`/`abort_bit`
-  (STOP inside a written byte), `tmo_byte`/`tmo_cycles` (hold SCL low, then STOP).
+  (STOP inside a written byte), `tmo_byte`/`tmo_cycles` (hold SCL low, then
+  STOP), `nack_clocks` (after a target's NACK, clock SCL this many more
+  times before the STOP / Sr - illegal, for the monitor's check). A bus
+  reset during the item: `rst_drop = 1` (see "Bus reset").
 - `role = ODVE_I2C_SLAVE`: target at `addr7` (`en_addr7`) and `addr10`
   (`en_addr10`), general call with `gc_en`, plus any address its model
   `claims()`. Behaviour per event comes from a model (`odve_i2c_slv_model`,
@@ -46,6 +49,9 @@ it) - `vrf/list/fl_tb.f` lists it first, as must any TB that uses the agent.
   - `slv_mode = ODVE_I2C_SLV_SEQ`: events go to `slv_sqr.req_fifo`; start
     `odve_i2c_slv_model_seq` (or your own) on `slv_sqr` and it answers.
   `t_timeout` (cycles, 0 = off) resets the target after SCL low that long (SMBus).
+  A bus reset (rst_n falling after power-up) is passed on as the event
+  `I2C_EV_RESET`: `odve_i2c_slv_model::bus_reset()` (MEM: in the driver;
+  SEQ: `odve_i2c_slv_model_seq` calls it).
 - `has_mon`: one monitor per bus (the TB's slave agent has none).
 - Timing (clk cycles, default 1 cycle = 0.5 us of a 100 kHz bus): `t_low`,
   `t_high`, `t_hd_sta`, `t_su_sta`, `t_su_sto`, `t_buf`; monitor minima
@@ -56,8 +62,29 @@ The monitor (`mon`) publishes one `odve_i2c_item` per transfer on
 acknowledge in `aack[]` (a pattern other than write / read / write-read is
 `I2C_RAW`); errors use the ids `I2C_BUS_ERR` (START/STOP inside a byte, SDA
 ownership, ACKed last read byte before Sr or STOP, SCL clocked on after a
-NACK) and `I2C_TIMING`; counters
-`n_seen`, `n_bus_err`, `n_timing_err`, `n_aborted`, `n_stretched`.
+NACK), `I2C_TIMING` and `I2C_XZ` (SCL/SDA X/Z, or an X on the RTL
+target's enables / an X/Z output while enabled, once per episode, before
+the lines are turned into bits; ModelSim only, Verilator is 2-state);
+counters `n_seen`, `n_bus_err`, `n_timing_err`, `n_aborted`,
+`n_stretched`, `n_xz_err`, `n_rst_discard`.
+
+## Bus reset
+
+`rst_n` may fall in the middle of a transfer (`i2c_reset_test`; `top.sv`
+asserts it for 8 cycles when a test triggers the global `uvm_event`
+`odve_bus_reset`). Defined behaviour:
+
+- master driver: the transfer in flight is abandoned at once (SCL and SDA
+  released, no STOP); the item is completed with `rst_drop = 1` and partial
+  results, so the sequence is told; `n_items` counts finished transfers,
+  `n_dropped` the others; the next item waits for `rst_n` high;
+- monitor: the partial transfer is discarded - no item, no protocol error,
+  no coverage sample (`n_rst_discard`); reconstruction restarts at the
+  next START, and tBUF is not checked against the reset;
+- targets: the RTL resets asynchronously; the slave agent releases its
+  pulls and its model gets `bus_reset()` (registers and pointer 0);
+- scoreboard: every target model back to its reset state on the falling
+  edge of `rst_n`, so the reads after the reset are checked against 00h.
 
 ## Testbench and plusargs
 
@@ -87,10 +114,14 @@ make aclean all run TESTNAME=i2c_rand_test VERILATOR=1    # Verilator
 | `i2c_gencall_test` | general call 06h reset, 04h NACK, START byte | 009 |
 | `i2c_abort_test` | STOP inside data/address bytes, recovery | 013, 014 |
 | `i2c_sel10_test` | multi-segment `I2C_RAW` transfers: the 10-bit selection kept by Sr + its own read header and lost to any other address after Sr or to STOP; with `+i2c_slave=multi` a second target (slave agent at 51h / 2A6h) on the bus | 007, 019 |
+| `i2c_reset_test` | bus reset inside an address byte, at the address ACK, inside a written byte, at a data ACK, inside a read byte; registers and CTRL back to 0, traffic resumes | 020 |
+| `i2c_nackclk_test` | 1..3 SCL clocks after a NACK (address, 10-bit A2, pointer, `I2C_RAW` segment before Sr), two clean NACKs as controls; flagged = injected | 003 |
+| `i2c_xz_test` | X and Z-enable on SDA for one sample (ModelSim; skipped on Verilator); flagged = injected | 021 |
 
-`submit.list`: all eight against the DUT, plus `basic/rand/nack/stretch`
-with `+i2c_slave=mem`, `rand/addr10/gencall/stretch/abort/sel10` with
-`+i2c_slave=seq` and `sel10` with `+i2c_slave=multi` (19 runs).
+`submit.list`: all eleven against the DUT, plus `basic/rand/nack/stretch/
+reset/nackclk/xz` with `+i2c_slave=mem`, `rand/addr10/gencall/stretch/abort/
+sel10/reset/nackclk` with `+i2c_slave=seq` and `sel10` with
+`+i2c_slave=multi` (27 runs).
 `mini.list`: `i2c_rand` (dut and seq).
 
 `+i2c_slave=multi` puts the RTL target (50h / 2A5h) and the slave agent in

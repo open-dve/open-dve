@@ -16,6 +16,9 @@
 //     read -> FFh, bit 1
 //   * any CML bit asserts SMBALERT#; CLEAR_FAULTS and the ARA read release it
 //   * SMBALERT# is compared at the end of every message
+//   * bus reset (rst_n falls after power-up): PAGE 0, every page's
+//     OPERATION / ON_OFF_CONFIG / VOUT_COMMAND to its default, STATUS_CML 0,
+//     SMBALERT# released; the command the reset cut off is never reported
 `uvm_analysis_imp_decl(_pmbus)
 
 class scb extends uvm_component;
@@ -27,7 +30,8 @@ class scb extends uvm_component;
     bit [7:0]  operation[2], ooc[2];
     bit [15:0] vout[2];
     bit        alert = 0;
-    int unsigned n_msg = 0, n_rd = 0, n_wr = 0, n_fault = 0, n_err = 0;
+    virtual odve_i2c_if vif;          // set by env: the bus reset
+    int unsigned n_msg = 0, n_rd = 0, n_wr = 0, n_fault = 0, n_err = 0, n_reset = 0;
 
     function new(string name = "scb", uvm_component parent = null);
         super.new(name, parent);
@@ -36,10 +40,29 @@ class scb extends uvm_component;
     virtual function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         pmbus_imp = new("pmbus_imp", this);
+        reset_model();
+    endfunction
+
+    function void reset_model();
+        page      = 0;
+        cml       = 0;
+        alert     = 0;
         operation = '{8'h00, 8'h00};
         ooc       = '{8'h18, 8'h18};
         vout      = '{16'h0200, 16'h0333};
     endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        if (vif == null) return;
+        wait (vif.rst_n === 1'b1);
+        forever begin
+            wait (vif.rst_n !== 1'b1);
+            n_reset++;
+            reset_model();
+            `uvm_info(get_name(), "bus reset: device model back to its reset state", UVM_MEDIUM)
+            wait (vif.rst_n === 1'b1);
+        end
+    endtask
 
     function void err(odve_pmbus_item p, string msg);
         n_err++;
@@ -200,7 +223,7 @@ class scb extends uvm_component;
     endfunction
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d messages checked: %0d reads, %0d writes, %0d faults, %0d errors", n_msg, n_rd, n_wr, n_fault, n_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d messages checked: %0d reads, %0d writes, %0d faults, %0d bus resets, %0d errors", n_msg, n_rd, n_wr, n_fault, n_reset, n_err), UVM_LOW)
         if (n_msg == 0) `uvm_error(get_name(), "no PMBus messages observed")
     endfunction
 endclass : scb

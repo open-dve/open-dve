@@ -31,7 +31,12 @@ class i2c_tgt_ref;
     function new(bit [6:0] a7, bit [9:0] a10);
         this.a7  = a7;
         this.a10 = a10;
+        reset();
+    endfunction
+
+    function void reset();
         foreach (regs[i]) regs[i] = 8'h00;
+        ptr = 0; sel10 = 0; active = 0; gc = 0; idx = 0;
     endfunction
 
     function void address(bit g);
@@ -75,7 +80,8 @@ class scb extends uvm_component;
     uvm_analysis_imp_i2c #(odve_i2c_item, scb) i2c_imp;
 
     i2c_tgt_ref  tgts[$];
-    int unsigned n_xfer = 0, n_seg = 0, n_wr = 0, n_rd = 0, n_nack = 0, n_gc = 0, n_a10_rd = 0, n_err = 0;
+    virtual odve_i2c_if vif;     // set by env: the bus reset
+    int unsigned n_xfer = 0, n_seg = 0, n_wr = 0, n_rd = 0, n_nack = 0, n_gc = 0, n_a10_rd = 0, n_err = 0, n_reset = 0;
 
     function new(string name = "scb", uvm_component parent = null);
         super.new(name, parent);
@@ -195,9 +201,22 @@ class scb extends uvm_component;
         end
     endfunction
 
+    // every bus reset after power-up: the targets' expected state is flushed
+    virtual task run_phase(uvm_phase phase);
+        if (vif == null) return;
+        wait (vif.rst_n === 1'b1);
+        forever begin
+            wait (vif.rst_n !== 1'b1);
+            n_reset++;
+            foreach (tgts[t]) tgts[t].reset();
+            `uvm_info(get_name(), "bus reset: target models back to their reset state", UVM_MEDIUM)
+            wait (vif.rst_n === 1'b1);
+        end
+    endtask
+
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d transfers (%0d segments) checked against %0d target(s): %0d register writes, %0d reads, %0d NACKs, %0d general calls, %0d 10-bit read headers answered, %0d errors",
-                                        n_xfer, n_seg, tgts.size(), n_wr, n_rd, n_nack, n_gc, n_a10_rd, n_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d transfers (%0d segments) checked against %0d target(s): %0d register writes, %0d reads, %0d NACKs, %0d general calls, %0d 10-bit read headers answered, %0d bus resets, %0d errors",
+                                        n_xfer, n_seg, tgts.size(), n_wr, n_rd, n_nack, n_gc, n_a10_rd, n_reset, n_err), UVM_LOW)
         if (n_xfer == 0) `uvm_error(get_name(), "no I2C transfers observed")
         if (tgts.size() == 0) `uvm_error(get_name(), "no target to model (env did not call add_target)")
     endfunction

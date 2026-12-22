@@ -15,6 +15,11 @@
 // item.rd_excess - the device must send FFh, the scoreboards check that).
 // A read longer than its protocol is taken as response + PEC + excess: a
 // device always appends the PEC to a read response (6.4).
+// 4-state check (id SMB_XZ, n_xz_err): SMBALERT# X/Z, or an RTL device's
+// alert enable X (or its output X/Z while enabled), at any sample out of
+// reset - once per episode; SMBCLK/SMBDAT are checked by the i2c monitor
+// (I2C_XZ). Bus reset: the timeout/stretch counters restart; the i2c
+// monitor discards the cut-off transfer, so no message is decoded from it.
 class odve_smbus_mon extends uvm_monitor;
     `uvm_component_utils(odve_smbus_mon)
 
@@ -25,8 +30,10 @@ class odve_smbus_mon extends uvm_monitor;
     virtual odve_smbus_if vif;
 
     int unsigned n_seen = 0, n_pec = 0, n_pec_err = 0, n_short = 0, n_timeout = 0, n_tmo_err = 0, n_sext_err = 0, n_over = 0;
+    int unsigned n_xz_err = 0;
 
     `odve_cov_create(odve_smbus_cg)
+    `odve_cov_create(odve_smbus_msg_cg)
 
     local int unsigned sext;     // target stretch cycles in the current message
 
@@ -187,7 +194,16 @@ class odve_smbus_mon extends uvm_monitor;
         n_seen++;
         `uvm_info(get_name(), m.convert2string(), UVM_HIGH)
         `odve_cov_sample(odve_smbus_cg, int'(m.proto), m.pec_present, m.pec_ok, m.ack, int'(m.count), m.timeout, m.alert, int'(m.wdata.size()))
+        `odve_cov_sample(odve_smbus_msg_cg, int'(m.proto), (t.kind == I2C_WRITE) ? 0 : 1, m.pec_present, outcome_of(m))
         item_collected_port.write(m);
+    endfunction
+
+    // outcome class of odve_smbus_msg_cg
+    function int outcome_of(odve_smbus_item m);
+        if (m.pec_present && !m.pec_ok) return 2;
+        if (!m.ack)                     return 1;
+        if (m.timeout || m.aborted || (!m.complete && m.proto != SMB_UNKNOWN)) return 3;
+        return 0;
     endfunction
 
     function odve_smbus_cmd_e cmd_tab_of(bit [7:0] c);
@@ -198,11 +214,23 @@ class odve_smbus_mon extends uvm_monitor;
     virtual task run_phase(uvm_phase phase);
         virtual odve_i2c_if b = cfg.i2c_vif;
         int unsigned low = 0;
-        bit busy = 0, pscl = 1, psda = 1, scl, sda;
+        bit busy = 0, pscl = 1, psda = 1, scl, sda, xz, pxz = 0;
         forever begin
             @(posedge b.clk);
             scl = (b.scl === 1'b1);
             sda = (b.sda === 1'b1);
+            if (b.rst_n !== 1'b1) begin
+                busy = 0; sext = 0; low = 0; pscl = scl; psda = sda; pxz = 0;
+                continue;
+            end
+            if (vif != null) begin
+                xz = $isunknown(vif.alert_n) || vif.d_alert_oe === 1'bx || (vif.d_alert_oe === 1'b1 && $isunknown(vif.d_alert_o));
+                if (xz && !pxz) begin
+                    n_xz_err++;
+                    `uvm_error("SMB_XZ", $sformatf("X/Z on SMBALERT#: alert_n=%b, device pair %b/%b (o/oe)", vif.alert_n, vif.d_alert_o, vif.d_alert_oe))
+                end
+                pxz = xz;
+            end
             if (scl && pscl && psda && !sda) begin busy = 1; sext = 0; end
             if (scl && pscl && !psda && sda) busy = 0;
             low = scl ? 0 : low + 1;

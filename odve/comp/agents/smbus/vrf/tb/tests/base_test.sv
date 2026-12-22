@@ -72,6 +72,36 @@ class base_test extends uvm_test;
         return env_o.cfg.vif.alert_n === 1'b0;
     endfunction
 
+    // Send m and assert the bus reset (top.sv, uvm_event "odve_bus_reset")
+    // `dly` cycles after the nrise-th rising SMBCLK edge since its START;
+    // the message must come back dropped (rst_drop) and both lines and
+    // SMBALERT# must be released while rst_n is low.
+    task send_reset(odve_smbus_item m, int unsigned nrise, int unsigned dly, string what);
+        virtual odve_i2c_if b = env_o.cfg.i2c_vif;
+        fork
+            send(m);
+            begin
+                int unsigned n = 0;
+                bit p;
+                do @(posedge b.clk); while (!(b.scl === 1'b1 && b.sda === 1'b0));   // START
+                p = 1;
+                while (n < nrise) begin
+                    @(posedge b.clk);
+                    if (b.scl === 1'b1 && !p) n++;
+                    p = (b.scl === 1'b1);
+                end
+                repeat (dly) @(posedge b.clk);
+                `uvm_info(get_name(), $sformatf("bus reset: %s (SMBCLK rise %0d + %0d cycles, SMBDAT=%b)", what, nrise, dly, b.sda), UVM_LOW)
+                uvm_event_pool::get_global("odve_bus_reset").trigger();
+                wait (b.rst_n !== 1'b1);
+                repeat (4) @(posedge b.clk);
+                if (b.scl !== 1'b1 || b.sda !== 1'b1 || env_o.cfg.vif.alert_n !== 1'b1)
+                    `uvm_error(get_name(), $sformatf("%s: bus not released during reset (SMBCLK=%b SMBDAT=%b SMBALERT#=%b)", what, b.scl, b.sda, env_o.cfg.vif.alert_n))
+            end
+        join
+        if (!m.rst_drop) `uvm_error(get_name(), {what, ": the reset did not cut the message off: ", m.convert2string()})
+    endtask
+
     virtual function void check_phase(uvm_phase phase);
         super.check_phase(phase);
         if (env_o.agt.drv.n_items != env_o.agt.mon.n_seen)
