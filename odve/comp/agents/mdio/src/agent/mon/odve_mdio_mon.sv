@@ -12,21 +12,32 @@
 //   MDIO_CONT  two drivers enabled at one sampling edge
 //   MDIO_SETUP / MDIO_HOLD  MDIO changed within cfg.t_su before / (STA bits)
 //              cfg.t_hold after an MDC rising edge
+//   MDIO_XZ    MDIO or a driver enable is X/Z at an MDC rising edge (checked
+//              before the 4-state sample is turned into a bit; 2-state
+//              simulators such as Verilator never show one)
 //
 // An unanswered read (no PHY at that address) is not an error here: the
 // item says resp=0 and data=FFFF (the pull-up), and the scoreboard decides.
+//
+// Bus reset (rst_n low): a frame in progress is discarded - no item, no
+// coverage sample, no protocol error for its missing rest (counted in
+// n_abort, reported at UVM_MEDIUM) - and decoding restarts at the preamble
+// once rst_n is high again.
 class odve_mdio_mon extends uvm_monitor;
     `uvm_component_utils(odve_mdio_mon)
 
     uvm_analysis_port #(odve_mdio_item) item_collected_port;
     virtual odve_mdio_if vif;
     odve_mdio_cfg        cfg;
-    int unsigned n_seen = 0;
-    int unsigned n_err  = 0;
+    int unsigned n_seen  = 0;
+    int unsigned n_err   = 0;
+    int unsigned n_abort = 0;   // frames cut short by a bus reset
+    int unsigned n_xz    = 0;   // MDC edges with MDIO or an enable at X/Z
 
     // per-bit snapshot taken by get_bit()
     protected bit s_sta_oe, s_phy_oe;
     protected odve_mdio_item cur;
+    protected bit            cur_hdr;    // cur's ST/OP/addresses are complete
 
     // timing check state
     protected realtime t_chg = -1.0, t_rise = -1.0;
@@ -53,10 +64,16 @@ class odve_mdio_mon extends uvm_monitor;
         `uvm_error(id, msg)
     endfunction
 
-    // Next MDC rising edge: the line value and who drove it.
+    // Next MDC rising edge: the line value and who drove it. The 4-state
+    // values are checked for X/Z before they become bits.
     protected task get_bit(output bit b);
         int n;
         @(posedge vif.mdc);
+        if ($isunknown({vif.mdio, vif.sta_oe, vif.phy_oe, vif.dut_oe})) begin
+            n_xz++;
+            err("MDIO_XZ", $sformatf("X/Z at an MDC rising edge: mdio=%b sta_oe=%b phy_oe=%b dut_oe=%b%s", vif.mdio, vif.sta_oe, vif.phy_oe, vif.dut_oe,
+                                     cur != null ? {" in ", cur.kind_name(), " frame"} : " between frames"));
+        end
         b        = vif.mdio;
         s_sta_oe = vif.sta_oe;
         s_phy_oe = vif.phy_oe | vif.dut_oe;
@@ -92,6 +109,7 @@ class odve_mdio_mon extends uvm_monitor;
             end
             tr = odve_mdio_item::type_id::create("tr");
             cur = tr;
+            cur_hdr = 0;
             tr.pre_len = ones;
             get_bit(b);  st = {1'b0, b};
             get_field(2, v); op = v[1:0];
@@ -99,6 +117,9 @@ class odve_mdio_mon extends uvm_monitor;
             get_field(5, v); tr.regad = v[4:0];
             tr.kind   = odve_mdio_item::decode(st, op);
             tr.bad_op = op;
+            tr.st_raw = st;
+            tr.op_raw = op;
+            cur_hdr   = 1;
             if (ones < cfg.pre_min)
                 err("MDIO_PRE", $sformatf("preamble of %0d ones, at least %0d expected: %s", ones, cfg.pre_min, tr.convert2string()));
             if (tr.kind == ODVE_MDIO_C22_BAD)
@@ -106,13 +127,15 @@ class odve_mdio_mon extends uvm_monitor;
             if (tr.is_read()) begin
                 // TA[1]: STA released, nobody drives, the line is pulled up
                 get_bit(b);
+                tr.ta[1] = b;
                 if (s_sta_oe || s_phy_oe || !b)
                     err("MDIO_TA", $sformatf("read TA[1] must be Z (sta_oe=%0b phy_oe=%0b mdio=%0b)", s_sta_oe, s_phy_oe, b));
-                // TA[0]: the addressed PHY drives 0, else the pull-up leaves 1
+                // TA[0]: the addressed PHY drives 0, else the pull-up leaves 1.
+                // tr.ta is the TA as seen on the line: 10 answered, 11 not.
                 get_bit(b);
+                tr.ta[0] = b;
                 if (s_sta_oe) err("MDIO_DIR", "STA drives MDIO in a read's TA[0]");
                 tr.resp = !b;
-                tr.ta   = 2'b10;
                 if (!b && !s_phy_oe) err("MDIO_RESP", "TA[0]=0 but no PHY drives");
                 if (b && s_phy_oe)   err("MDIO_RESP", "a PHY drives TA[0] high");
                 for (int i = 15; i >= 0; i--) begin
@@ -161,14 +184,28 @@ class odve_mdio_mon extends uvm_monitor;
     endtask
 
     virtual task run_phase(uvm_phase phase);
-        wait (vif.rst_n === 1'b1);
-        fork
-            frames();
-            timing();
-        join
+        forever begin
+            wait (vif.rst_n === 1'b1);
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    frames();
+                    timing();
+                    wait (vif.rst_n !== 1'b1);
+                join_any
+                disable fork;
+            end join
+            // bus reset: whatever frame was in progress is gone
+            if (cur != null) begin
+                n_abort++;
+                `uvm_info(get_name(), $sformatf("bus reset: partial frame discarded (%s)", cur_hdr ? cur.convert2string() : "in its header"), UVM_MEDIUM)
+            end
+            cur    = null;
+            t_chg  = -1.0;
+            t_rise = -1.0;
+        end
     endtask
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d frames observed, %0d protocol violations", n_seen, n_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d frames observed, %0d protocol violations, %0d frames cut by a reset", n_seen, n_err, n_abort), UVM_LOW)
     endfunction
 endclass

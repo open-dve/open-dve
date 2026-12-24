@@ -34,8 +34,10 @@ out-of-range), `rw_test` (mixed), `cov_emu_test` (mixed traffic against the cove
 block, then - with `FCOV=1` - `odve_apb_cov_emu_seq` reads the counters
 back over APB, compares them with the package store the block was fed
 from and writes the run's `cov.dump` from them; no scoreboard in this
-mode, the block's counters are not a register file). `rlist/submit.list`
-runs `rw_test` in the three slave modes plus `cov_emu_test`.
+mode, the block's counters are not a register file), `reset_test` and
+`xz_test` (below). `rlist/submit.list` runs `read_test`, `write_test`,
+`rw_test` in the three slave modes, `cov_emu_test`, `reset_test` in the
+three register-file slave modes and `xz_test` (10 runs).
 
 Functional coverage: `odve_apb_cg` in `src/agent/odve_apb_agent_pkg.sv`,
 sampled by the monitor - `./regress.py submit -cov` (29 bins: direction,
@@ -43,3 +45,58 @@ address incl. out-of-range, `pslverr`, direction transitions, direction x
 error). Build/run: `cd vrf/work/run && source sourceme && make aclean all
 run TESTNAME=rw_test` (add `VERILATOR=1` for Verilator, `FCOV=1` for
 coverage).
+
+## Reset in the middle of traffic
+
+`top.sv` drives `rst_n = por_n & (rst_req !== 1)`: a test pulls the bus
+reset by setting `vif.rst_req`. Everything on the bus sees the same
+`rst_n`; what each part does with it:
+
+| Part | On reset |
+| --- | --- |
+| master driver | `psel`/`penable` low at once; the outstanding item is completed (`item_done`) with `item.aborted = 1` - that is how the sequence learns of it (`odve_apb_base_seq` counts `n_aborted`; with `stop_on_reset` it ends); the next item waits until `rst_n` is high and one clock has passed |
+| slave driver (mem/seq) | slave outputs idle; a response in progress is dropped (SEQ: `item_done` so the responder does not hang); MEM clears its memory and wait-state counter; SEQ sends an `is_reset` notice into the request fifo, on which `odve_apb_slv_mem_seq` clears its memory (no answer) |
+| monitor | the cut transfer is discarded - not published, not sampled for coverage, not an error (`n_discarded`); a notice goes out on `reset_port` |
+| scoreboard | on that notice the register-file model is flushed: every register is back at its reset value 0 |
+| RTL slave | asynchronous reset: registers 0, wait-state counter 0 |
+| coverage | only completed transfers are sampled; a reset itself is not a coverage event |
+
+`reset_test` (with `+apb_slave=dut|mem|seq`) does four rounds: fill all 16
+registers with non-zero data, run mixed traffic until the wanted phase is on
+the bus - SETUP of a write, SETUP of a read, ACCESS wait state of a write,
+ACCESS wait state of a read - and pull `rst_n` low for 3 clocks right after
+it. After each round: exactly one item came back aborted; all 16 registers
+read 0 (checked by the test and by the flushed scoreboard); 20 mixed
+transfers pass. `check_phase` also requires 4 resets / 4 discarded transfers
+in the monitor, 4 aborts in the master driver, 4 model flushes and (slave
+agent modes) 4 resets in the slave driver. A slave that keeps its registers
+through reset fails it (mutation: 146 UVM_ERRORs).
+
+## X/Z check
+
+The monitor checks every 4-state line it is about to use with `$isunknown`
+before copying it into the item's 2-state fields: `psel` at every sample out
+of reset; `penable`, `pwrite`, `paddr` while `psel` is high; `pready` in
+ACCESS; `pslverr` and `pwdata`/`prdata` on the completing cycle. An unknown
+is a `UVM_ERROR` with id `APB_XZ` (`n_xz`) and the transfer is not
+published. `xz_test` with `+apb_inject_x=N` proves it: `top.sv` forces
+`prdata` to X on every second read, N times (`vif.x_injected`), and the test
+demotes `APB_XZ` and requires injected == detected == N. Verilator is
+2-state: `top.sv` injects only when `$isunknown(1'bx)` is true, so there the
+test reports `X/Z check skipped: 2-state simulator` and requires 0 == 0.
+With the check removed the ModelSim run fails ("4 injected, 0 detected").
+
+## Transaction trace
+
+`env` connects the master monitor to an `odve_tr_trace` (`trc_mst`,
+`comp/common/trace`): with `+ODVE_TR_TRACE` every observed transfer goes to
+`tr_trace.trc_mst.log` in the run dir. `SEED=42 rw_test` gives the same 40
+transfers on ModelSim and Verilator:
+
+    cd vrf/work/run  && make run TESTNAME=rw_test RUN_DIR=apb_rw SEED=42 RUN_OPTS+=+ODVE_TR_TRACE
+    cd vrf/work/mini && make run TESTNAME=rw_test RUN_DIR=apb_rw SEED=42 RUN_OPTS+=+ODVE_TR_TRACE VERILATOR=1
+    python3 $ODVE/script/rand/tr_trace_diff.py vrf/work/run vrf/work/mini
+    # apb_rw/trc_mst: identical (40 transactions; times of B = 1000 x times of A (different time units))
+
+(The factor: ModelSim runs this testbench with its default ps time unit,
+Verilator with `--timescale 1ns/1ps`; see `comp/common/README`.)

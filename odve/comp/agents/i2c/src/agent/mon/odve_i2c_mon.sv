@@ -2,7 +2,17 @@
 // vif.clk (oversampling, like a hardware target), reconstructs each
 // transfer from START to STOP - segments separated by repeated STARTs,
 // 7-bit, 10-bit and general-call addressing, ACK/NACK of every byte - and
-// publishes one odve_i2c_item per transfer on item_collected_port.
+// publishes one odve_i2c_item per transfer on item_collected_port, with
+// every segment in item.segs and the acknowledge of every address byte in
+// item.aack. A transfer that is not WRITE, READ or WRITE_READ (more than
+// two segments, a NACKed segment followed by Sr, ...) is reported as I2C_RAW.
+//
+// 10-bit addressing context (UM10204 3.1.11): a 10-bit write address
+// selects a target until STOP or until an Sr is followed by another
+// address; a read header after Sr names that target only while it is
+// still selected (seg.a10_ctx). An isolated read header (after START, or
+// after Sr once another address intervened) is legal on the bus but
+// addresses nobody; the scoreboard checks that nobody answers it.
 //
 // Protocol checks (uvm_error, id I2C_BUS_ERR; a test that provokes them on
 // purpose demotes the id and checks n_bus_err):
@@ -10,19 +20,21 @@
 //     SCL is LOW, every byte has 8 bits + acknowledge)
 //   * SDA ownership: during a bit only its transmitter may pull SDA, during
 //     the acknowledge only the receiver (per-party pulls of the interface)
-//   * the controller-receiver must NACK the last byte it reads (3.1.6 #5)
+//   * the controller-receiver must NACK the last byte it reads before Sr or
+//     STOP (3.1.6 #5) - checked for every read segment
+//   * after a NACK the controller must send Sr or STOP (3.1.6): a further
+//     SCL clock instead is flagged
 // Timing checks (id I2C_TIMING) against cfg.min_*: tLOW, tHIGH, tHD;STA,
 // tSU;STO, tBUF, in clk cycles.
-class odve_i2c_mon_seg;
-    bit [9:0] addr;
-    bit       addr10, rw, gc, addr_ack = 1;
-    int       nb = 0;          // bytes in this segment, address bytes included
-    bit [7:0] wdata[$];
-    bit       wack[$];
-    bit [7:0] rdata[$];
-    bit       mack[$];
-endclass
-
+// 4-state check (id I2C_XZ, counted in n_xz_err): every sample taken out of
+// reset, before SCL/SDA are turned into bits - SCL or SDA X/Z, and an
+// RTL target's enable (d_*_oe) X, or its output X/Z while enabled (the bus
+// resolution in odve_i2c_if compares those with ===, so an X there would
+// otherwise vanish). One error per episode (the sample the X appears in).
+// On Verilator (2-state) the check never fires.
+// Bus reset (rst_n low): a transfer in flight is discarded without a report
+// and without a protocol error (n_rst_discard counts them), and nothing is
+// sampled for coverage; the reconstruction restarts at the next START.
 class odve_i2c_mon extends uvm_monitor;
     `uvm_component_utils(odve_i2c_mon)
 
@@ -31,16 +43,18 @@ class odve_i2c_mon extends uvm_monitor;
     odve_i2c_cfg        cfg;
 
     int unsigned n_seen = 0, n_bus_err = 0, n_timing_err = 0, n_aborted = 0, n_stretched = 0;
+    int unsigned n_xz_err = 0, n_rst_discard = 0;
 
     `odve_cov_create(odve_i2c_cg)
 
     // reconstruction state
     local bit          busy, ign, seen_stop, aborted, stretched, pend_own;
-    local int unsigned bitcnt, nfall, hd_cnt, max_low;
+    local int unsigned bitcnt, nfall, hd_cnt, max_low, ign_falls;
     local bit [7:0]    sh;
-    local odve_i2c_mon_seg segs[$];
-    local odve_i2c_mon_seg seg;
-    local bit [9:0]    last_a10;   // 10-bit address of the previous segment (for Sr + header R)
+    local odve_i2c_seg segs[$];
+    local odve_i2c_seg seg;
+    local bit [9:0]    last_a10;   // the 10-bit address selected by the last 10-bit write address ...
+    local bit          a10_sel;    // ... while that selection holds (until STOP or Sr + another address)
 
     function new(string name = "odve_i2c_mon", uvm_component parent = null);
         super.new(name, parent);
@@ -61,45 +75,71 @@ class odve_i2c_mon extends uvm_monitor;
         `uvm_error("I2C_TIMING", msg)
     endfunction
 
+    function void xz_err(string msg);
+        n_xz_err++;
+        `uvm_error("I2C_XZ", msg)
+    endfunction
+
+    // X/Z on the lines, or on an RTL target's pair (z on its enable = not connected)
+    function bit xz_seen();
+        return $isunknown({vif.scl, vif.sda})
+            || vif.d_scl_oe === 1'bx || vif.d_sda_oe === 1'bx
+            || (vif.d_scl_oe === 1'b1 && $isunknown(vif.d_scl_o))
+            || (vif.d_sda_oe === 1'b1 && $isunknown(vif.d_sda_o));
+    endfunction
+
     function void new_segment();
         seg = new();
         segs.push_back(seg);
         bitcnt = 0;
         nfall  = 0;
         ign    = 0;
+        ign_falls = 0;
     endfunction
 
     // Is the byte in flight sent by the controller? Address bytes always,
     // data bytes when the segment writes.
     function bit mst_tx();
         if (seg == null) return 1;
-        if (seg.nb == 0) return 1;
-        if (seg.addr10 && !seg.rw && seg.nb == 1) return 1;
+        if (seg.nb() == 0) return 1;
+        if (seg.addr10 && !seg.rw && seg.nb() == 1) return 1;
         return !seg.rw;
     endfunction
 
     // A complete byte (8 bits) and its acknowledge (ack = SDA low at the 9th clock).
     function void byte_done(bit [7:0] b, bit ack);
-        if (seg.nb == 0) begin
+        if (seg.nb() == 0) begin
+            seg.abytes.push_back(b);
+            seg.aack.push_back(ack);
             if (b[7:3] == 5'b11110) begin
                 seg.addr10 = 1;
                 seg.rw     = b[0];
                 seg.addr   = {b[2:1], 8'h00};
                 if (b[0]) begin
-                    // Sr + header R: the target addressed by the previous segment
-                    if (segs.size() > 1 && segs[segs.size() - 2].addr10 && last_a10[9:8] == b[2:1]) seg.addr = last_a10;
-                    else bus_err($sformatf("10-bit read header 0x%02h without a preceding 10-bit write address", b));
+                    // Sr + header R: the target still selected by a 10-bit write address
+                    if (a10_sel && last_a10[9:8] == b[2:1]) begin
+                        seg.addr    = last_a10;
+                        seg.a10_ctx = 1;
+                    end else begin
+                        a10_sel = 0;
+                        `uvm_info(get_name(), $sformatf("10-bit read header 0x%02h without a selected 10-bit target: addresses nobody", b), UVM_MEDIUM)
+                    end
+                    if (!ack) a10_sel = 0;
+                end else begin
+                    a10_sel = 0;           // a new 10-bit selection: the low byte decides
                 end
             end else begin
                 seg.addr = {3'b000, b[7:1]};
                 seg.rw   = b[0];
                 seg.gc   = (b == 8'h00);
+                a10_sel  = 0;              // Sr + another address ends a 10-bit selection
             end
-            seg.addr_ack = ack;
-        end else if (seg.addr10 && !seg.rw && seg.nb == 1) begin
+        end else if (seg.addr10 && !seg.rw && seg.nb() == 1) begin
+            seg.abytes.push_back(b);
+            seg.aack.push_back(ack);
             seg.addr[7:0] = b;
-            seg.addr_ack  = seg.addr_ack && ack;
             last_a10      = seg.addr;
+            a10_sel       = ack;
         end else if (!seg.rw) begin
             seg.wdata.push_back(b);
             seg.wack.push_back(ack);
@@ -107,46 +147,65 @@ class odve_i2c_mon extends uvm_monitor;
             seg.rdata.push_back(b);
             seg.mack.push_back(ack);
         end
-        seg.nb++;
-        if (!ack) ign = 1;   // NACK: the controller must now STOP or repeat START
+        if (!ack) begin
+            ign = 1;               // NACK: the controller must now STOP or repeat START
+            ign_falls = 0;
+        end
     endfunction
 
     function void finish();
         odve_i2c_item tr;
-        odve_i2c_mon_seg s0, s1;
+        odve_i2c_seg  s0, s1;
         int special;
-        if (segs.size() == 0 || segs[0].nb == 0) begin
+        bit timed_out;
+        if (segs.size() == 0 || segs[0].nb() == 0) begin
             segs.delete();
             return;
         end
+        if (segs[segs.size() - 1].nb() == 0) void'(segs.pop_back());   // Sr then STOP
         tr = odve_i2c_item::type_id::create("tr");
         s0 = segs[0];
         tr.addr       = s0.addr;
         tr.addr10     = s0.addr10;
-        tr.addr_ack   = s0.addr_ack;
         tr.wdata      = s0.wdata;
         tr.wack       = s0.wack;
         tr.is_gc      = s0.gc && !s0.rw;
         tr.aborted    = aborted;
         tr.stretched  = stretched;
         tr.max_scl_low = max_low;
+        foreach (segs[i]) begin
+            tr.segs.push_back(segs[i]);
+            foreach (segs[i].aack[k]) tr.aack.push_back(segs[i].aack[k]);
+        end
+        tr.addr_ack = 1;
+        foreach (tr.aack[i]) if (!tr.aack[i]) tr.addr_ack = 0;
         if (segs.size() == 1) begin
             tr.kind  = s0.rw ? I2C_READ : I2C_WRITE;
             tr.rdata = s0.rdata;
         end else begin
             s1 = segs[1];
-            if (segs.size() > 2 || s0.rw || !s1.rw)
-                `uvm_warning(get_name(), $sformatf("transfer with %0d segments (%s then %s): only the first two are reported", segs.size(), s0.rw ? "R" : "W", s1.rw ? "R" : "W"))
-            tr.kind     = (s0.addr10 && s0.wdata.size() == 0) ? I2C_READ : I2C_WRITE_READ;
-            tr.addr_ack = s0.addr_ack && s1.addr_ack;
-            tr.rdata    = s1.rdata;
-            if (s1.mack.size() > 0) tr.mack_last = s1.mack[s1.mack.size() - 1];
+            if (segs.size() == 2 && !s0.rw && s1.rw && s0.addr_acked() && s0.wack.size() == s0.wdata.size()
+                && !(s0.wack.size() > 0 && !s0.wack[s0.wack.size() - 1]))
+                tr.kind = (s0.addr10 && s0.wdata.size() == 0) ? I2C_READ : I2C_WRITE_READ;
+            else
+                tr.kind = I2C_RAW;
+            tr.rdata = s1.rdata;
+            if (tr.kind == I2C_RAW) begin
+                tr.rdata.delete();
+                foreach (segs[i]) foreach (segs[i].rdata[k]) tr.rdata.push_back(segs[i].rdata[k]);
+            end
         end
-        if (segs.size() == 1 && s0.mack.size() > 0) tr.mack_last = s0.mack[s0.mack.size() - 1];
+        // the controller-receiver NACKs the last byte of every read segment (3.1.6 #5)
+        timed_out = cfg.t_timeout != 0 && max_low >= cfg.t_timeout;
+        foreach (segs[i]) begin
+            if (segs[i].mack.size() > 0 && segs[i].mack[segs[i].mack.size() - 1]) begin
+                if (i == segs.size() - 1) tr.mack_last = 1;
+                if (!aborted && !timed_out)
+                    bus_err($sformatf("controller ACKed the last byte it read before %s: %s", (i == segs.size() - 1) ? "STOP" : "a repeated START", tr.convert2string()));
+            end
+        end
         tr.nrd = tr.rdata.size();
         foreach (tr.wack[i]) if (!tr.wack[i]) tr.wr_nack = 1;
-        if (tr.mack_last && !aborted && !(cfg.t_timeout != 0 && max_low >= cfg.t_timeout))
-            bus_err($sformatf("controller ACKed the last byte it read before STOP: %s", tr.convert2string()));
         segs.delete();
         n_seen++;
         if (tr.aborted)   n_aborted++;
@@ -158,17 +217,27 @@ class odve_i2c_mon extends uvm_monitor;
     endfunction
 
     virtual task run_phase(uvm_phase phase);
-        bit scl, sda, pscl = 1, psda = 1, rise, fall, start_c, stop_c, ack;
+        bit scl, sda, pscl = 1, psda = 1, rise, fall, start_c, stop_c, ack, xz, pxz = 0;
         int unsigned lowcnt = 0, hicnt = 0, idle = 0;
         forever begin
             @(posedge vif.clk);
-            scl = (vif.scl === 1'b1);
-            sda = (vif.sda === 1'b1);
             if (vif.rst_n !== 1'b1) begin
-                busy = 0; segs.delete(); seg = null; seen_stop = 0;
-                pscl = scl; psda = sda; lowcnt = 0; hicnt = 0; idle = 0;
+                if (busy) begin
+                    n_rst_discard++;
+                    `uvm_info(get_name(), $sformatf("bus reset inside a transfer: %0d segment(s) discarded", segs.size()), UVM_MEDIUM)
+                end
+                busy = 0; segs.delete(); seg = null; seen_stop = 0; a10_sel = 0; ign = 0; pend_own = 0;
+                aborted = 0; stretched = 0; max_low = 0; hd_cnt = 0;
+                pscl = (vif.scl === 1'b1); psda = (vif.sda === 1'b1); lowcnt = 0; hicnt = 0; idle = 0; pxz = 0;
                 continue;
             end
+            xz = xz_seen();
+            if (xz && !pxz)
+                xz_err($sformatf("X/Z on the bus: SCL=%b SDA=%b, target pair scl %b/%b sda %b/%b (o/oe)",
+                                 vif.scl, vif.sda, vif.d_scl_o, vif.d_scl_oe, vif.d_sda_o, vif.d_sda_oe));
+            pxz = xz;
+            scl = (vif.scl === 1'b1);
+            sda = (vif.sda === 1'b1);
             rise    = scl && !pscl;
             fall    = !scl && pscl;
             start_c = scl && pscl && psda && !sda;
@@ -201,6 +270,7 @@ class odve_i2c_mon extends uvm_monitor;
                         timing_err($sformatf("tBUF %0d cycles < %0d", idle, cfg.min_t_buf));
                     aborted = 0; stretched = 0; max_low = 0;
                     segs.delete();
+                    a10_sel = 0;
                 end
                 busy   = 1;
                 hd_cnt = 1;
@@ -215,7 +285,14 @@ class odve_i2c_mon extends uvm_monitor;
                     end
                     finish();
                 end
-                busy = 0; seen_stop = 1; seg = null; pend_own = 0;
+                busy = 0; seen_stop = 1; seg = null; pend_own = 0; a10_sel = 0;
+            end else if (busy && ign) begin
+                // after a NACK: the 9th clock ends, SCL rises once for the
+                // Sr/P - a second fall without S/P is a clock nobody may give
+                if (fall) begin
+                    ign_falls++;
+                    if (ign_falls == 2) bus_err("SCL clocked on after a NACK: the controller must send a STOP or a repeated START (UM10204 3.1.6)");
+                end
             end else if (busy && !ign) begin
                 if (rise) begin
                     bitcnt++;

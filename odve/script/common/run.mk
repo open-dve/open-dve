@@ -95,6 +95,8 @@ TIMEOUT_MSG = *** ODVE_TIMEOUT: killed after $(strip $(TIMEOUT)) min (TIMEOUT=$(
 # -k grace period.
 CHECK_TIMEOUT = rc=$$?; echo "$(SEED_MSG)" | tee -a run.log; if [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; then echo "$(TIMEOUT_MSG)" | tee -a run.log; fi; exit $$rc
 
-# Same, for a run that keeps no run.log of its own (uart under Verilator):
-# report on stdout only instead of dropping a stray log in the work folder.
+# Same, for a run that keeps no run.log of its own: report on stdout only
+# instead of dropping a stray log in the work folder. No agent in this repo
+# needs it today (every one, uart included, logs to <RUN_DIR>/run.log); kept
+# for consumers' Makefiles.
 CHECK_TIMEOUT_NOLOG = rc=$$?; echo "$(SEED_MSG)"; if [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; then echo "$(TIMEOUT_MSG)"; fi; exit $$rc

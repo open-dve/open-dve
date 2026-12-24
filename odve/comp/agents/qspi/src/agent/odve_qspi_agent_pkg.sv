@@ -9,6 +9,13 @@ package odve_qspi_agent_pkg;
 
     typedef enum { ODVE_QSPI_MASTER, ODVE_QSPI_SLAVE }     odve_qspi_role_e;
     typedef enum { ODVE_QSPI_SLV_MEM, ODVE_QSPI_SLV_SEQ }  odve_qspi_slv_mode_e;   // flash model in the driver / in a sequence
+    // fault the slave agent's flash model can be told to make (cfg.wel_fault),
+    // so the TB can show its checkers catch it; NONE in normal use
+    typedef enum { ODVE_QSPI_WEL_NONE,      // correct WEL behaviour
+                   ODVE_QSPI_WEL_EARLY,     // WEL reads 0 while a program/erase/status write is still BUSY
+                   ODVE_QSPI_WEL_STUCK,     // WEL stays 1 when the operation ends
+                   ODVE_QSPI_WEL_SPURIOUS   // an array read (03h) sets WEL, no WREN
+                 } odve_qspi_wel_fault_e;
 
     // Functional coverage of the frames on the bus (doc/fcov-plan.md 4.1),
     // sampled by the monitor at every cs_n rise:

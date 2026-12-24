@@ -12,9 +12,13 @@ ${ODVE}/comp/common/cov/odve_cov_final.sv
 // before the agent, whose item package imports it
 ${ODVE}/comp/common/rand/odve_rand_pkg.sv
 
+// transaction trace for cross-simulator comparison (+ODVE_TR_TRACE, comp/common/trace)
+${ODVE}/comp/common/trace/odve_tr_trace_pkg.sv
+
 -f ${ODVE}/comp/agents/mdio/list/agent.f
 -f ${ODVE}/comp/agents/mdio/list/seq.f
 
+${ODVE}/comp/agents/mdio/vrf/tb/mdio_tb_if.sv
 ${ODVE}/comp/agents/mdio/vrf/tb/env/env_pkg.sv
 ${ODVE}/comp/agents/mdio/vrf/tb/tests/test_pkg.sv
 

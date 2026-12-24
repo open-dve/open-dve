@@ -20,4 +20,7 @@ interface odve_rffe_if (
     logic       s_sdata_oe;
     // every enable on the line, from top: [0] master, [1] slave agent, [2..] RTL slaves
     logic [3:0] oe_all;
+    // bus reset request from the test (base_test::bus_reset): top holds rst_n
+    // low while it is 1, on top of the power-on reset
+    logic       rst_req = 1'b0;
 endinterface

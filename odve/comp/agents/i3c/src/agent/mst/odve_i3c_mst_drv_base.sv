@@ -16,6 +16,22 @@
 // payload read when the target's BCR says so); after a NACK the driver goes
 // on with a repeated START, after an ACK with STOP + START. With no item to
 // run, the driver watches the idle bus for a target's START request.
+//
+// Address allocation: the driver keeps the dynamic addresses it has handed
+// out (ENTDAA rounds ACKed, SETDASA ACKed) in da_used until an RSTDAA. An
+// ENTDAA offers, round by round, the next address of it.da_pool that is not
+// in use, not reserved (i3c_addr_reserved) and not yet offered in this
+// ENTDAA - so a later ENTDAA (after a Hot-Join, or with a target that was
+// offline) never repeats an address a target on the bus still holds, while
+// the targets that have one keep it (they do not take part in ENTDAA).
+//
+// Reset (rst_n low, the whole bus - controller and targets - is reset): the
+// item in progress is abandoned at once, SCL and SDA are released (idle
+// high), the item goes back with rst_drop = 1 and partial results (item_done
+// as usual, so the sequence goes on and can see it), and the allocation
+// table (da_used, da_bcr) is cleared: every target has lost its dynamic
+// address. Statistics (n_ibi_*, n_hj_*) are kept. After rst_n rises the
+// driver waits 4 clks and takes the next item.
 class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
     `uvm_component_utils(odve_i3c_mst_drv_base)
 
@@ -24,7 +40,10 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
 
     bit          s_scl, s_sda;          // bus as sampled before the current posedge
     bit [7:0]    da_bcr [bit [6:0]];    // BCR of each dynamic address (ENTDAA, GETBCR)
+    bit          da_used [bit [6:0]];   // dynamic addresses assigned since the last RSTDAA
     int unsigned n_ibi_ack, n_ibi_nack, n_hj_ack, n_hj_nack;
+    int unsigned n_rst_drop;                       // items cut short by a reset
+    bit          busy;                             // req is being executed
     uvm_analysis_port #(odve_i3c_item) evt_port;   // IBIs / Hot-Joins the driver served
 
     function new(string name = "odve_i3c_mst_drv_base", uvm_component parent = null);
@@ -213,6 +232,18 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
     endtask
 
     // ------------------------------------------------------------ items
+    // the first address of pool that is neither in use, reserved, nor
+    // already offered in the running ENTDAA; 0 when there is none
+    function bit next_free_da(bit [6:0] pool[$], ref bit offered [bit [6:0]], output bit [6:0] da);
+        foreach (pool[i])
+            if (!da_used.exists(pool[i]) && !offered.exists(pool[i]) && !i3c_addr_reserved(pool[i])) begin
+                da = pool[i];
+                return 1;
+            end
+        da = 0;
+        return 0;
+    endfunction
+
     task execute(odve_i3c_item it);
         bit [7:0] got;
         bit       after_sr = 0;
@@ -223,6 +254,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
 
         it.ack = 0;
         it.t_end = 0;
+        it.rst_drop = 0;
         if (it.kind == I3C_PRIV_RD || it.kind == I3C_CCC_DR) it.data.delete();
         h_addr = (is_priv && !it.use_7e) ? it.addr : I3C_BCAST;
         h_rnw  = (is_priv && !it.use_7e) ? (it.kind == I3C_PRIV_RD) : 1'b0;
@@ -260,7 +292,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                 if (ack) begin
                     write_byte(it.ccc);
                     foreach (it.data[i]) write_byte(it.data[i], i == it.perr_idx);
-                    if (it.ccc == I3C_CCC_RSTDAA) da_bcr.delete();
+                    if (it.ccc == I3C_CCC_RSTDAA) begin da_bcr.delete(); da_used.delete(); end
                 end
             end
             I3C_CCC_DW, I3C_CCC_DR: begin
@@ -271,7 +303,14 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                     get_ack(ack);
                     it.ack = ack;
                     if (ack) begin
-                        if (it.kind == I3C_CCC_DW) foreach (it.data[i]) write_byte(it.data[i], i == it.perr_idx);
+                        if (it.kind == I3C_CCC_DW) begin
+                            foreach (it.data[i]) write_byte(it.data[i], i == it.perr_idx);
+                            if (it.ccc == I3C_CCC_SETDASA && it.data.size() > 0 && it.perr_idx != 0) begin
+                                if (da_used.exists(it.data[0][7:1]))
+                                    `uvm_warning(get_name(), $sformatf("SETDASA: 0x%02h is already in use", it.data[0][7:1]))
+                                da_used[it.data[0][7:1]] = 1;
+                            end
+                        end
                         else begin
                             read_bytes(it.len, it.data, t_end, aborted);
                             it.t_end = t_end;
@@ -284,6 +323,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                 it.ack = ack;
                 it.daa_id.delete(); it.daa_da.delete(); it.daa_par_ok.delete(); it.daa_ack.delete();
                 if (ack) begin
+                    bit offered [bit [6:0]];
                     write_byte(I3C_CCC_ENTDAA);
                     for (int r = 0; r < 17; r++) begin
                         bit [63:0] id;
@@ -294,10 +334,12 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                         get_ack(ack);
                         if (!ack) break;
                         for (int i = 63; i >= 0; i--) begin bit_cycle(0, 1'b0, b); id[i] = b; end
-                        if (r >= it.da_pool.size()) begin
-                            `uvm_error(get_name(), $sformatf("ENTDAA round %0d: a target answered but da_pool has %0d address(es)", r, it.da_pool.size()))
+                        if (!next_free_da(it.da_pool, offered, da)) begin
+                            `uvm_error(get_name(), $sformatf("ENTDAA round %0d: a target answered but no address of da_pool (%0d) is free",
+                                                             r, it.da_pool.size()))
                             da = 7'h7F;
-                        end else da = it.da_pool[r];
+                        end
+                        offered[da] = 1;
                         par = ~^da;
                         if (r == it.perr_idx) par = ~par;
                         for (int i = 6; i >= 0; i--) bit_cycle(2, da[i], b);
@@ -307,7 +349,7 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
                         it.daa_da.push_back(da);
                         it.daa_par_ok.push_back(r != it.perr_idx);
                         it.daa_ack.push_back(ack);
-                        if (ack) da_bcr[da] = id[15:8];
+                        if (ack) begin da_bcr[da] = id[15:8]; da_used[da] = 1; end
                         if (r == 16) `uvm_error(get_name(), "ENTDAA: more than 16 rounds")
                     end
                 end
@@ -318,22 +360,65 @@ class odve_i3c_mst_drv_base extends uvm_driver #(odve_i3c_item);
         `uvm_info(get_name(), it.convert2string(), UVM_HIGH)
     endtask
 
-    virtual task run_phase(uvm_phase phase);
+    function void bus_release();
         vif.m_scl_o  <= 1'b1;
         vif.m_sda_oe <= 1'b0;
         vif.m_sda_o  <= 1'b0;
         vif.m_sda_pp <= 1'b0;
-        wait (vif.rst_n === 1'b1);
-        repeat (4) tick();
+    endfunction
+
+    // One step of the controller: the item, when there is one, or one clock
+    // of watching the idle bus for a target's START request. A reset kills
+    // it; the sequencer handshake (try_next_item / item_done) is outside it,
+    // in run_phase, so a reset never cuts the handshake short (an item taken
+    // half-way through try_next_item would otherwise be neither run nor
+    // completed, and the next try_next_item would fail).
+    protected bit done;                            // step() ran to its end
+
+    task step();
+        if (req == null) begin
+            tick();
+            if (s_scl && !s_sda) serve_idle_request();
+        end else begin
+            busy = 1;
+            execute(req);
+            busy = 0;
+        end
+        done = 1;
+    endtask
+
+    virtual task run_phase(uvm_phase phase);
+        bus_release();
         forever begin
-            seq_item_port.try_next_item(req);
-            if (req == null) begin
-                tick();
-                if (s_scl && !s_sda) serve_idle_request();
-            end else begin
-                execute(req);
-                seq_item_port.item_done();
+            wait (vif.rst_n === 1'b1);
+            repeat (4) tick();
+            while (vif.rst_n === 1'b1) begin
+                seq_item_port.try_next_item(req);
+                done = 0;
+                // own process: the disable reaches step() only, never another
+                // thread of run_phase (a subclass's, for instance)
+                fork begin
+                    fork
+                        step();
+                        wait (vif.rst_n !== 1'b1);
+                    join_any
+                    disable fork;
+                end join
+                busy = 0;
+                if (req != null) begin
+                    if (!done) begin
+                        req.rst_drop = 1;
+                        n_rst_drop++;
+                        `uvm_info(get_name(), {"reset: item dropped: ", req.convert2string()}, UVM_LOW)
+                    end
+                    seq_item_port.item_done();
+                end
             end
+            // reset: abandon the transfer, forget every assigned address
+            bus_release();
+            da_used.delete();
+            da_bcr.delete();
+            `uvm_info(get_name(), "reset: bus released, dynamic addresses forgotten", UVM_MEDIUM)
         end
     endtask
 endclass

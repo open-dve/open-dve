@@ -2,7 +2,8 @@
 // waits for each request the slave driver drops into the sequencer's
 // req_fifo, answers from its own memory - out-of-range -> pslverr, a wait
 // state every wait_every-th transfer - and never ends, so start it in a
-// fork from the test and do not hold an objection for it.
+// fork from the test and do not hold an objection for it. A reset notice
+// from the driver (req.is_reset) clears the memory and gets no answer.
 class odve_apb_slv_mem_seq extends uvm_sequence #(odve_apb_item);
     `uvm_object_utils(odve_apb_slv_mem_seq)
     `uvm_declare_p_sequencer(odve_apb_slv_sqr)
@@ -20,6 +21,11 @@ class odve_apb_slv_mem_seq extends uvm_sequence #(odve_apb_item);
         odve_apb_item req, rsp;
         forever begin
             p_sequencer.req_fifo.get(req);
+            if (req.is_reset) begin          // the bus was reset: back to the reset state, nothing to answer
+                mem.delete();
+                n_resp = 0;
+                continue;
+            end
             rsp = odve_apb_item::type_id::create("rsp");
             rsp.addr  = req.addr;
             rsp.write = req.write;

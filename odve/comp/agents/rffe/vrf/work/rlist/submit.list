@@ -15,3 +15,11 @@ rffe_par_mem    : TESTNAME=par_err_test RUN_OPTS+=+rffe_slave=mem
 rffe_par_seq    : TESTNAME=par_err_test RUN_OPTS+=+rffe_slave=seq
 rffe_nrf_mem    : TESTNAME=nrf_test RUN_OPTS+=+rffe_slave=mem
 rffe_hs_seq     : TESTNAME=half_speed_test RUN_OPTS+=+rffe_slave=seq
+rffe_park       : TESTNAME=park_err_test
+rffe_park_seq   : TESTNAME=park_err_test RUN_OPTS+=+rffe_slave=seq
+rffe_hs_rate    : TESTNAME=hs_rate_test
+rffe_hs_rate_mem : TESTNAME=hs_rate_test RUN_OPTS+=+rffe_slave=mem
+rffe_reset      : TESTNAME=reset_test
+rffe_reset_mem  : TESTNAME=reset_test RUN_OPTS+=+rffe_slave=mem
+rffe_reset_seq  : TESTNAME=reset_test RUN_OPTS+=+rffe_slave=seq
+rffe_x          : TESTNAME=x_test

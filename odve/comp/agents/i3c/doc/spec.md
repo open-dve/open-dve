@@ -13,6 +13,7 @@ the specification wins.
 | MIPI press release "MIPI Releases I3C Basic v1.2" | 6 Aug 2025 | https://www.mipi.org/press-releases/mipi-releases-i3c-basic-v1-2-utility-and-control-bus-interface-for-mobile-iot-data-center-applications | public | current public version, positioning (subset of member I3C, typical 11.1 Mbps) |
 | Linux kernel documentation, "I3C protocol" | kernel docs, read 2026-11 | https://docs.kernel.org/driver-api/i3c/protocol.html | public | DAA reports PID + BCR + DCR, IBI priority = lower dynamic address wins, CCC ID bit 7 = broadcast(0)/direct(1), read CCCs are direct only, payload length implied by the CCC, Hot-Join flow |
 | Linux kernel `include/linux/i3c/ccc.h` | master, read 2026-11 | https://github.com/torvalds/linux/blob/master/include/linux/i3c/ccc.h | public (GPL source) | CCC code values (ENEC 0x00/0x80, DISEC 0x01/0x81, RSTDAA 0x06, ENTDAA 0x07, SETMWL 0x09/0x89, SETDASA 0x87, GETMWL 0x8B, GETPID 0x8D, GETBCR 0x8E, GETDCR 0x8F, GETSTATUS 0x90), ENEC/DISEC event bits (SIR bit 0, HJ bit 3), GETSTATUS bits (protocol error bit 5, pending interrupt [3:0], activity mode [7:6]) |
+| Linux kernel `drivers/i3c/master.c` (`i3c_bus_init_addrslots()`) and `include/linux/i3c/master.h` | master, downloaded and read 2026-12-22 | https://github.com/torvalds/linux/blob/master/drivers/i3c/master.c, https://github.com/torvalds/linux/blob/master/include/linux/i3c/master.h | public (GPL source) | the addresses a controller never assigns: 7'h00..7'h07, `I3C_BROADCAST_ADDR` 0x7e and `I3C_BROADCAST_ADDR ^ BIT(i)` for i = 0..6 ("all addresses that might collide with the broadcast address when facing a single bit error"); `I3C_HOT_JOIN_ADDR` 0x2 |
 | MIPI I3C (full) Specification v1.1.1 / v1.2 | - | https://www.mipi.org/specifications/i3c-sensor-specification | MIPI members only | not available |
 
 The CCC codes, event bits and GETSTATUS bits come from `ccc.h` above. Other
@@ -139,6 +140,21 @@ P
 The lowest {PID, BCR, DCR} wins each round. BCR bits used: [2] IBI with
 payload (MDB), [1] IBI capable; [7:6] = 00 (target).
 
+Address allocation (controller, model choice): a target keeps its dynamic
+address until RSTDAA, so an ENTDAA run later (after a Hot-Join, or with a
+target that was offline) must not offer an address that a target on the bus
+already holds. The controller agent remembers every address it assigned
+(ENTDAA ACKed, SETDASA ACKed) until RSTDAA and offers the next free one of
+the test's pool. It also never offers 7'h00..7'h07, 7'h7E or an address one
+bit away from 7'h7E (7'h3E, 5E, 6E, 76, 7A, 7C, 7F) - `i3c_addr_reserved()`
+in `src/item/odve_i3c_item_pkg.sv`. Checked 2026-12-22 against the Linux
+kernel source (section 1): `i3c_bus_init_addrslots()` in
+`drivers/i3c/master.c` marks exactly these 15 slots reserved (0..7 in a
+loop, then `I3C_BROADCAST_ADDR` and `I3C_BROADCAST_ADDR ^ BIT(i)`,
+i = 0..6), and `include/linux/i3c/master.h` gives `I3C_BROADCAST_ADDR` =
+0x7e, `I3C_HOT_JOIN_ADDR` = 0x2. The kernel is an implementation, not the
+specification; the I3C Basic PDF itself (form-gated) was still not read.
+
 ### 4.4 In-Band Interrupt and Hot-Join
 
 ```
@@ -155,6 +171,23 @@ the controller stops it with DISEC (sent after the Sr that follows its
 NACK, since a target cannot arbitrate after Sr). A NACKed Hot-Join is
 dropped by the agent's target (model choice).
 
+### 4.5 Reset (model choice)
+
+`rst_n` resets the whole bus at once: controller, target agent and RTL
+target (the testbench has no per-device reset and the model has no RSTACT /
+target reset pattern, section 6). It may come at any bit of a transfer:
+
+| Component | On rst_n low |
+| --- | --- |
+| RTL target | asynchronous reset: SDA released, no dynamic address, ENINT/ENHJ = 1, MWL 0x0010, protocol error 0, registers and pointer 0, IBI request dropped |
+| target agent (`odve_i3c_slv_drv`) | the same state, SDA released at the next clk edge; pending IBI and Hot-Join requests dropped; in SEQ mode the responding sequence gets an item with `rst = 1` and clears its registers; `cfg.offline` unchanged |
+| controller (`odve_i3c_mst_drv_base`) | the item in progress is abandoned, SCL/SDA released (idle high), the item goes back (item_done) with `rst_drop = 1` and partial results; the allocation table (`da_used`, `da_bcr`) is cleared; it starts again 4 clks after rst_n rises |
+| monitor | the transfer in progress is discarded: no item, no coverage sample, no protocol error; counted in `n_rst_drop` |
+| scoreboard (TB) | every target model back to the reset state above, expected IBIs (MDBs) flushed; online/offline unchanged |
+
+After a reset the targets need an ENTDAA (or SETDASA) again; with the table
+cleared the controller offers its pool from the first address again.
+
 ## 5. Error conditions the model checks
 
 | Condition | Who detects | Effect |
@@ -166,6 +199,8 @@ dropped by the agent's target (model choice).
 | push-pull high during an open-drain phase | monitor | UVM_ERROR |
 | SCL low/high shorter than 2 clks | monitor | UVM_ERROR |
 | transfer ending inside a byte, bits after T=0 | monitor | UVM_ERROR |
+| an online target not ACKing 7E/W (also the 7E/W before a private transfer / direct CCC) | monitor (per-driver ACK) + scb | UVM_ERROR |
+| SCL, SDA or an SDA output enable X/Z while rst_n is high | monitor (4-state simulators) | UVM_ERROR `I3C_XZ` |
 
 ## 6. Modelled / not modelled
 

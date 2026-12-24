@@ -2,13 +2,16 @@
 // (its uvm_errors are demoted and counted by expect_catcher, a missing one is
 // an error): tL / tT / tI too short, sclk off its idle level at cs_n rise,
 // two chip selects low at once (which also makes two slaves drive MISO), a
-// sampling edge with no MISO driver. The frames are reads of all-ones words,
-// so a slave that sees them garbled never writes; normal traffic before and
+// sampling edge with no MISO driver, a lone MISO driver that belongs to a
+// deselected chip select (SPI_MISO_OWN, and SPI_MISO_REL: its select never
+// fell), MOSI changed right after a sampling edge (SPI_EDGE). The frames are
+// reads of all-ones words,// so a slave that sees them garbled never writes; normal traffic before and
 // after shows the slaves recover.
 class err_test extends base_test;
     `uvm_component_utils(err_test)
     expect_catcher ec;
-    string ids[$] = '{"SPI_LEAD", "SPI_TRAIL", "SPI_IDLE", "SPI_CPOL", "SPI_MULTI_CS", "SPI_MISO_CONT", "SPI_MISO_Z"};
+    string ids[$] = '{"SPI_LEAD", "SPI_TRAIL", "SPI_IDLE", "SPI_CPOL", "SPI_MULTI_CS", "SPI_MISO_CONT", "SPI_MISO_Z",
+                      "SPI_MISO_OWN", "SPI_MISO_REL", "SPI_EDGE"};
 
     function new(string name = "err_test", uvm_component parent = null);
         super.new(name, parent);
@@ -57,7 +60,34 @@ class err_test extends base_test;
         // a frame on a chip select with nobody behind it: undriven MISO
         env_o.cfg.ncs = 3;
         bad(2);
+        // the same frame, answered by the MISO driver of cs3 (deselected):
+        // one driver, so neither CONT nor Z - only the owner check sees it
+        fork
+            bad(2);
+            begin
+                wait (vif.cs_n[2] === 1'b0);
+                @(posedge vif.clk);
+                vif.s_miso[3]    <= 1'b0;
+                vif.s_miso_oe[3] <= 1'b1;
+                wait (vif.cs_n[2] === 1'b1);
+                vif.s_miso_oe[3] <= 1'b0;
+                vif.s_miso[3]    <= 1'b1;
+            end
+        join
         env_o.cfg.ncs = 2;
+        // MOSI moves between a sampling edge and the next shift edge: cs0 is
+        // mode 0 (sampling on rising sclk); a pulse in the data word of a read
+        fork
+            bad(0);
+            begin
+                wait (vif.cs_n[0] === 1'b0);
+                repeat (10) @(posedge vif.sclk);
+                @(posedge vif.clk);
+                vif.mosi <= 1'b0;
+                @(posedge vif.clk);
+                vif.mosi <= 1'b1;
+            end
+        join
         s.n = 10; run_seq(s);
         phase.drop_objection(this);
     endtask : run_phase

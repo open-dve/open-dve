@@ -90,7 +90,7 @@ unsupported data, 5 PEC failed, 1 other communication fault.
 | Too few bits, START/STOP in a byte (10.8.2/3) | flush, CML + bit 1, notify |
 | Host sends too few bytes (10.8.4) | preferably no error |
 | Host sends too many bytes (10.8.5) | NACK the extra bytes, flush, CML + bit 6, notify |
-| Reading too many bytes (10.8.6) | send FFh, CML + bit 1, notify |
+| Reading too many bytes (10.8.6) | send FFh "as long as the host keeps clocking and acknowledging" (any length - the engine's counters saturate), CML + bit 1, notify |
 | Read bit set at the start (10.9.1) | ACK the address, send FFh, CML + bit 1, notify |
 | Unsupported command (10.9.2) | NACK the code and data, flush, CML + bit 7, notify |
 | Invalid or unsupported data (10.9.3) | NACK the data if possible, flush, CML + bit 6, notify |
@@ -110,6 +110,49 @@ reserved bit), ON_OFF_CONFIG when bits [7:5] = 0, output on =
 READ_IOUT = 2.5 A / 1.25 A when on. STATUS_BYTE/WORD/CAPABILITY/READ_*/
 PMBUS_REVISION are read only (a data byte to them is NACKed, CML bit 7).
 Timeouts and START/STOP inside a byte set CML bit 1.
+
+## Device profile
+
+PMBus defines a command language and how a device reacts to faults; which
+commands a device implements, how many pages it has, which output format
+it reports voltages in and its power-on values are the device's own. The
+TB device is one such *profile*. The table separates what the agent and
+the TB treat as PMBus 1.3.1 itself (checked for any device) from what is
+this two-page profile's choice (another device may differ). "Spec" points
+at the Part II section the behaviour comes from; where the summary above
+records a preference ("preferred", "preferably"), the profile takes the
+preferred option and says so.
+
+| Area | PMBus 1.3.1 (protocol, any device) | This profile's choice |
+| --- | --- | --- |
+| Transport | SMBus messages; every packet starts with a write address and the command code (5.4); a message starting with a read is the 10.9.1 fault | address 40h; PEC supported on every command, optional per message; 100 kHz |
+| Command codes | the code numbers, names and the SMBus transaction type of each (Appendix I Table 31); an unsupported code gets the 10.9.2 response | 13 commands: PAGE, OPERATION, ON_OFF_CONFIG, CLEAR_FAULTS, CAPABILITY, VOUT_MODE, VOUT_COMMAND, STATUS_BYTE, STATUS_WORD, STATUS_CML, READ_VOUT, READ_IOUT, PMBUS_REVISION; everything else is unsupported. Read-only here: CAPABILITY, VOUT_MODE (a write is invalid data, CML bit 6), STATUS_BYTE/WORD (a data byte is NACKed, CML bit 7), READ_VOUT/IOUT, PMBUS_REVISION |
+| PAGE | PAGE selects the output the paged commands address; 00h-1Fh outputs, FFh all outputs (11.10); a value the device does not have is invalid data (10.9.3) | pages 0 and 1; FFh not supported (invalid data); per page: OPERATION, ON_OFF_CONFIG, VOUT_COMMAND, the OFF / PG_STATUS# bits, READ_VOUT, READ_IOUT; common: CAPABILITY, VOUT_MODE, STATUS_CML (one fault register), PMBUS_REVISION; PAGE resets to 0 |
+| OPERATION / ON_OFF_CONFIG | bit meanings (12.1, 12.2) | OPERATION accepted only with bits [5:4] = 00 and [1:0] = 00 (no margining, no AVSBus); ON_OFF_CONFIG only with bits [7:5] = 0; CONTROL pin taken as asserted; output on = !OOC[4] \|\| !OOC[3] \|\| OPERATION[7] |
+| Numeric formats | LINEAR11 (7.3); VOUT_MODE selects the VOUT format, ULINEAR16 with mode 00 (8.3, 8.4.1) | VOUT_MODE fixed 17h: ULINEAR16, exponent -9; READ_IOUT LINEAR11 with exponent -2 (2.5 A page 0, 1.25 A page 1 when on, else 0 A); no DIRECT / VID / IEEE half |
+| Status | STATUS_BYTE / STATUS_WORD / STATUS_CML bit assignments (17.1, 17.2, 17.7); bits latch until cleared by writing 1s (10.2.4), CLEAR_FAULTS (15.1) or power; OFF and PG_STATUS# show the current state | only CML, OFF, PG_STATUS# are ever set (no VOUT/IOUT/INPUT/TEMP faults); BUSY always 0; STATUS_BYTE/WORD cannot be written |
+| Fault response | the 10.8 / 10.9 table above: NACK what the table says, flush the message, set the CML bit, notify the host; read past the PEC: FFh for as long as the host clocks (10.8.6) | PEC fault: the PEC byte is NACKed (the preferred response); too few bytes: no error (the preferred response, 10.8.4); notification by SMBALERT# + ARA (10.6.1), released by CLEAR_FAULTS or the ARA read; timeouts and START/STOP inside a byte: CML bit 1; a Write Word to a byte command without PEC is taken as Write Byte + PEC (see the design choice below) |
+| Reset | none beyond "or power" for the status bits | bus reset (rst_n) = power-on: PAGE 0, OPERATION 00h, ON_OFF_CONFIG 18h, VOUT_COMMAND 0200h (1.0 V) / 0333h (1.6 V), STATUS_CML 00h, SMBALERT# released; the message in progress is dropped without a fault |
+
+What is checked as protocol (any device): the monitor's `PMB_PROTO`
+checks (a message starting with a read, a command sent with another
+transaction type than Table 31's), the SMBus and I2C checks underneath, the
+value decoders (LINEAR11/ULINEAR16 given the exponent). Everything in the
+right-hand column is only in the profile's files.
+
+### Swapping in another device profile
+
+| Where | What describes the profile |
+| --- | --- |
+| `vrf/dut/dut.sv` | the RTL device: command table (`q_kind`, `q_wr_ok`), read mux, write effects, reset values |
+| `src/agent/slv/odve_pmbus_dev_model.sv` | the agent's device (slave role): hooks `cmd_kind`, `wr_ok`, `rd_ok`, `do_write`, `do_read`, `recv_byte`, `quick`, `error`, `dev_reset` - extend `odve_pmbus_dev_model` (or `odve_smbus_dev_model`) and set `cfg.model` |
+| `odve_pmbus_cfg` | `npages` (valid PAGE values for the monitor's page tracking), `vout_exp` (the VOUT_MODE exponent until a VOUT_MODE read is seen), `addr` |
+| `vrf/tb/env/scb.sv` | the TB's reference model of the profile: `supported()`, `dlen()`, `value_of()`, `commit()`, the read-only list, `reset_model()` |
+| tests | the profile's values (`pmbus_basic_test` identification and defaults, `pmbus_page_test`, `pmbus_reset_test`) |
+
+Not part of the profile (protocol, shared): `odve_pmbus_cmd_kind()` and
+the code names (Table 31; extend them only for manufacturer codes), the
+host driver, the monitor, the format helpers.
 
 ## Modelled / not modelled
 

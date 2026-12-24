@@ -11,3 +11,6 @@ pmbus_page_seq    : TESTNAME=pmbus_page_test  RUN_OPTS+=+pmbus_slave=seq
 pmbus_fault_seq   : TESTNAME=pmbus_fault_test RUN_OPTS+=+pmbus_slave=seq
 pmbus_pec_seq     : TESTNAME=pmbus_pec_test   RUN_OPTS+=+pmbus_slave=seq
 pmbus_rand_seq    : TESTNAME=pmbus_rand_test  RUN_OPTS+=+pmbus_slave=seq
+pmbus_reset       : TESTNAME=pmbus_reset_test
+pmbus_reset_mem   : TESTNAME=pmbus_reset_test RUN_OPTS+=+pmbus_slave=mem
+pmbus_reset_seq   : TESTNAME=pmbus_reset_test RUN_OPTS+=+pmbus_slave=seq

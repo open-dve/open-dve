@@ -1,11 +1,11 @@
 // SPMI slave (synthesizable RTL) answering to its Slave ID `sid`:
 //   0x00..NREG-1  read/write byte registers (Register 0 Write sets reg 0 to {0, D[6:0]})
-//   NREG (0x40)   read-only power state: 0 ACTIVE, 1 SLEEP, 2 SHUTDOWN
+//   NREG (0x40)   read-only power state: 0 ACTIVE (after rst_n), 1 SLEEP, 2 SHUTDOWN, 3 STARTUP
 //   above         writes ignored, reads answered with a No Response Frame
 // Commands: Register 0 Write, Register Write/Read (5-bit address), Extended
 // Register Write/Read (8-bit address, 1..16 bytes, address wraps at 8 bits),
 // Extended Register Write/Read Long (16-bit address, 1..8 bytes), Reset
-// (clears the registers, state ACTIVE), Sleep, Shutdown, Wakeup (state
+// (clears the registers, state STARTUP), Sleep, Shutdown, Wakeup (state
 // only - the slave keeps answering in every state). Other codes are ignored.
 //
 // Runs on the system clock `clk` and oversamples SCLK/SDATA (SCLK must stay
@@ -130,7 +130,7 @@ module dut #(
                                     case (c[1:0])
                                         2'd0: begin
                                             for (int i = 0; i < NREG; i++) regs[i] <= '0;
-                                            pm_state <= 2'd0;
+                                            pm_state <= 2'd3;          // STARTUP
                                         end
                                         2'd1:    pm_state <= 2'd1;
                                         2'd2:    pm_state <= 2'd2;

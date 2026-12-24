@@ -22,6 +22,17 @@ package odve_spmi_item_pkg;
         ODVE_SPMI_WAKEUP   = 10    // 0001_0011             Wakeup
     } odve_spmi_kind_e;
 
+    // Bus park / SDATA ownership violations (doc/spec.md, "Bus park and
+    // ownership"): what the master driver injects (item.inj_park) and what
+    // the monitor counts (odve_spmi_mon::n_park, indexed by the value).
+    typedef enum int {
+        ODVE_SPMI_PARK_OK          = 0,
+        ODVE_SPMI_PARK_MISSING     = 1,   // the park cycle is not actively driven (only the bus keeper holds the line)
+        ODVE_SPMI_PARK_WRONG_OWNER = 2,   // a driver other than the expected owner drives the park cycle
+        ODVE_SPMI_PARK_EARLY       = 3,   // the owner releases SDATA before the falling edge
+        ODVE_SPMI_PARK_LATE        = 4    // the owner still drives SDATA after the permitted release latency
+    } odve_spmi_park_e;
+
     `include "odve_spmi_item.sv"
 endpackage
 `endif

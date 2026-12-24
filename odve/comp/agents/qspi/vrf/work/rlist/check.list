@@ -12,3 +12,12 @@ qspi_busy_seq    : TESTNAME=busy_test   RUN_OPTS+=+qspi_slave=seq
 qspi_rand        : TESTNAME=rand_test
 qspi_rand_mem_m3 : TESTNAME=rand_test   RUN_OPTS+=+qspi_slave=mem RUN_OPTS+=+qspi_mode=3
 qspi_err         : TESTNAME=err_test
+qspi_wel         : TESTNAME=wel_test
+qspi_wel_mem     : TESTNAME=wel_test    RUN_OPTS+=+qspi_slave=mem
+qspi_wel_early   : TESTNAME=wel_test    RUN_OPTS+=+qspi_slave=mem RUN_OPTS+=+qspi_wel_fault=early
+qspi_wel_stuck   : TESTNAME=wel_test    RUN_OPTS+=+qspi_slave=seq RUN_OPTS+=+qspi_wel_fault=stuck
+qspi_wel_spur    : TESTNAME=wel_test    RUN_OPTS+=+qspi_slave=mem RUN_OPTS+=+qspi_wel_fault=spurious
+qspi_xz          : TESTNAME=xz_test
+qspi_reset       : TESTNAME=reset_test
+qspi_reset_mem   : TESTNAME=reset_test  RUN_OPTS+=+qspi_slave=mem
+qspi_reset_seq_m3 : TESTNAME=reset_test  RUN_OPTS+=+qspi_slave=seq RUN_OPTS+=+qspi_mode=3

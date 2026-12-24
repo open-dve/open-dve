@@ -1,4 +1,5 @@
-// Behavioural registers of one TAP: the instruction register and the data
+// Behavioural registers of one TAP: the instruction register (ir_len bits,
+// 2..32; the opcodes below zero-extended, BYPASS = all ones) and the data
 // registers it selects. Used by the slave driver (SLV_MEM), the responding
 // sequence (SLV_SEQ) and the testbench's scoreboard, so all three agree on
 // what a TAP captures and updates:
@@ -11,12 +12,12 @@
 class odve_jtag_tap_model extends uvm_object;
     `uvm_object_utils(odve_jtag_tap_model)
 
-    int unsigned ir_len  = 4;
+    int unsigned ir_len  = 4;         // IR length of this TAP (Capture-IR loads 0...01)
     bit [31:0]   idcode  = 32'h1234_5679;
     bit [7:0]    pins    = 8'hA5;     // what SAMPLE/EXTEST capture
     bit          err_ir_capture = 0;  // fault injection: Capture-IR loads 0000
 
-    bit [3:0]    ir      = ODVE_JTAG_IDCODE;
+    bit [31:0]   ir      = ODVE_JTAG_IDCODE;
     bit [31:0]   user    = '0;
     bit [7:0]    bsr_upd = '0;
 
@@ -32,16 +33,20 @@ class odve_jtag_tap_model extends uvm_object;
         end
     endfunction
 
-    function bit [3:0] capture_ir();
-        return err_ir_capture ? 4'b0000 : ODVE_JTAG_IR_CAPTURE;
+    function bit [31:0] ir_mask();
+        return (ir_len >= 32) ? 32'hFFFF_FFFF : ((32'h1 << ir_len) - 1);
+    endfunction
+
+    function bit [31:0] capture_ir();
+        return err_ir_capture ? 32'h0 : 32'(ODVE_JTAG_IR_CAPTURE);
     endfunction
 
     function void update_ir(odve_jtag_vec_t v);
-        ir = v[3:0];
+        ir = 32'(v) & ir_mask();
     endfunction
 
     // length and captured value of the data register `instr` selects
-    function void capture_dr(bit [3:0] instr, output int unsigned len, output odve_jtag_vec_t cap);
+    function void capture_dr(bit [31:0] instr, output int unsigned len, output odve_jtag_vec_t cap);
         cap = '0;
         case (instr)
             ODVE_JTAG_EXTEST, ODVE_JTAG_SAMPLE: begin len = 8;  cap[7:0]  = pins;   end
@@ -51,7 +56,7 @@ class odve_jtag_tap_model extends uvm_object;
         endcase
     endfunction
 
-    function void update_dr(bit [3:0] instr, odve_jtag_vec_t v);
+    function void update_dr(bit [31:0] instr, odve_jtag_vec_t v);
         case (instr)
             ODVE_JTAG_EXTEST, ODVE_JTAG_SAMPLE: bsr_upd = v[7:0];
             ODVE_JTAG_USERDATA:                 user    = v[31:0];

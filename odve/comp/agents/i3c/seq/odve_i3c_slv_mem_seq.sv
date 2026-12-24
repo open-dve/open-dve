@@ -4,7 +4,8 @@
 // semantics as the autonomous mode and the RTL target - write byte 0 sets
 // the pointer, later bytes are written with auto-increment; a read returns
 // the register at the pointer, t_end on the last register. Never ends: start
-// it in a fork from the test, without an objection.
+// it in a fork from the test, without an objection. A request with rst = 1
+// (the driver saw a bus reset) clears the registers and the pointer.
 class odve_i3c_slv_mem_seq extends uvm_sequence #(odve_i3c_item);
     `uvm_object_utils(odve_i3c_slv_mem_seq)
     `uvm_declare_p_sequencer(odve_i3c_slv_sqr)
@@ -25,7 +26,10 @@ class odve_i3c_slv_mem_seq extends uvm_sequence #(odve_i3c_item);
             rsp = odve_i3c_item::type_id::create("rsp");
             rsp.kind = req.kind;
             rsp.addr = req.addr;
-            if (req.kind == I3C_PRIV_WR) begin
+            if (req.rst) begin              // bus reset: registers and pointer back to 0
+                regs.delete();
+                ptr = 0;
+            end else if (req.kind == I3C_PRIV_WR) begin
                 if (req.len == 0) ptr = 32'(req.data[0]) % nregs;
                 else begin
                     regs[ptr] = req.data[0];

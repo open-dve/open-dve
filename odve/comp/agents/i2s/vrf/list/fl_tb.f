@@ -12,6 +12,9 @@ ${ODVE}/comp/common/cov/odve_cov_final.sv
 // before the agent, whose item and drivers draw from odve_rand streams
 ${ODVE}/comp/common/rand/odve_rand_pkg.sv
 
+// transaction trace for cross-simulator comparison (+ODVE_TR_TRACE, comp/common/trace)
+${ODVE}/comp/common/trace/odve_tr_trace_pkg.sv
+
 -f ${ODVE}/comp/agents/i2s/list/agent.f
 -f ${ODVE}/comp/agents/i2s/list/seq.f
 

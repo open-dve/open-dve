@@ -72,7 +72,16 @@ general call S | 0000000 W | A | 06h | A | P                     (software reset
   `1111 0XX` 10-bit addressing header.
 - 10-bit: the header carries a9..a8; every 10-bit target whose high bits match
   acknowledges A1, only the one whose low byte matches acknowledges A2; after
-  Sr the header with R reaches the target that was addressed (A3).
+  Sr the header with R reaches the target that was addressed (A3). That
+  target "remains addressed ... until it receives a STOP condition (P) or a
+  repeated START condition (Sr) followed by a different target address"
+  (3.1.11, both bullet points; checked against the Rev. 7.0 PDF text). The
+  models here therefore drop the 10-bit selection on STOP, on START, and on
+  every address byte after Sr other than the target's own read header: a
+  7-bit address (even the same device's), the general call, a 10-bit header
+  with other a9..a8, or a 10-bit write header whose low byte turns out to be
+  another target's. A read header after START, or after Sr once another
+  address intervened, addresses nobody and is not acknowledged.
 - General call: the second byte says what to do: 06h reset + take in the
   programmable address part, 04h take in the address part without reset; other
   even codes are ignored (not acknowledged).
@@ -84,6 +93,15 @@ general call S | 0000000 W | A | 06h | A | P                     (software reset
 - START or STOP inside a byte: an illegal format (a byte has 8 bits + ACK, SDA
   may change only while SCL is LOW); a target must drop the partial byte.
 - Arbitration loss (3.1.8): a transmitter that sends a 1 and reads a 0.
+
+## Reset and unknown values (TB definitions, not UM10204)
+
+UM10204 defines no reset pin. In this TB `rst_n` resets the RTL target and
+is followed by every component: a transfer it cuts off is abandoned (both
+lines released, no STOP), discarded by the monitor without an error, and
+the target's registers return to 0 (README "Bus reset"). An X or Z on SCL
+or SDA has no meaning on a real bus (a line is high or low); the monitor
+reports it as a TB/RTL error (`I2C_XZ`).
 
 ## Timing parameters modelled (clk cycles, defaults of `odve_i2c_cfg`)
 
@@ -103,7 +121,9 @@ clk cycles after an SCL edge, well inside tLOW/2.
 ## Modelled / not modelled
 
 Modelled: START, repeated START, STOP; 7-bit and 10-bit addressing (write,
-read, combined); ACK/NACK of every byte; controller NACK of the last read
+read, combined, any sequence of segments separated by Sr - `I2C_RAW` - with
+the 10-bit selection rules above); ACK/NACK of every byte, every address
+byte's acknowledge (A, A1, A2, A3) kept apart; controller NACK of the last read
 byte; clock stretching by the target after the acknowledge; general call
 (06h software reset; other codes NACKed); START byte not acknowledged;
 STOP inside a byte (abort) and recovery; SDA ownership per bit; the timing

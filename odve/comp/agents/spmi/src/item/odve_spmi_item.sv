@@ -19,11 +19,23 @@ class odve_spmi_item extends uvm_sequence_item;
 
     // master: invert the parity bit of this frame, -1 = none
     int              inj_par_frame = -1;
+    // master: bus park injection. MISSING / EARLY / LATE act on the master's
+    // own bus park cycle (after its last frame); WRONG_OWNER makes the master
+    // drive the slave's bus park cycle (the last cycle of the sequence) itself.
+    odve_spmi_park_e inj_park = ODVE_SPMI_PARK_OK;
 
     // observed by the monitor
     bit              cmd_par_err  = 0;
     bit              addr_par_err = 0;
     int              data_par_err_idx = -1;   // first write data frame with a parity error
+    bit [3:0]        slv_drv = '0;            // the driver(s) of the slave's bits (read data or ACK/NACK; oe_all bits), 0 = no slave answered (passive)
+
+    // bus reset (doc/spec.md, "Bus reset"): set by the master driver on an
+    // item a reset cut short (the sequence sees it after finish_item; data and
+    // ack are then meaningless), by the monitor on the item it sends on
+    // rst_port, and by the slave driver on the request that tells a
+    // responding sequence to return its registers to their reset values
+    bit              bus_reset = 0;
 
     // knobs of user_randomize()
     odve_rand        rng;
@@ -175,6 +187,8 @@ class odve_spmi_item extends uvm_sequence_item;
         if (cmd_par_err)           s = {s, " CMD_PAR_ERR"};
         if (addr_par_err)          s = {s, " ADDR_PAR_ERR"};
         if (data_par_err_idx >= 0) s = {s, $sformatf(" DATA_PAR_ERR@%0d", data_par_err_idx)};
+        if (inj_park != ODVE_SPMI_PARK_OK) s = {s, " inj_park=", inj_park.name()};
+        if (bus_reset)             s = {s, " BUS_RESET"};
         return s;
     endfunction
 endclass

@@ -9,7 +9,13 @@
 //     tpp/tse/tw cycles and clear WEL when it ends;
 //   - while BUSY only 05h/35h are accepted; quad commands (6Bh, EBh, 32h,
 //     38h) need QE; PP/QPP only execute when cs_n rises on a byte boundary
-//     with at least one byte, SE/WRSR2 only with exactly their bits.
+//     with at least one byte, SE/WRSR2 only with exactly their bits;
+//   - reset() (the bus rst_n asserted): WEL, QE and BUSY clear, an operation
+//     in progress abandoned - here its array effect has already been applied,
+//     which is one of the outcomes doc/spec.md leaves open ("undefined");
+//     the TB scoreboard does not compare those bytes until they are rewritten.
+// cfg.wel_fault makes the model misbehave on WEL on purpose (odve_qspi_wel_fault_e;
+// the TB's wel_test shows the scoreboard's QSPI_SCB_WEL check catches each).
 // Time is the system clock cycle count the caller passes in.
 class odve_qspi_flash_model extends uvm_object;
     `uvm_object_utils(odve_qspi_flash_model)
@@ -19,7 +25,7 @@ class odve_qspi_flash_model extends uvm_object;
     bit           wel, qe;
     longint       busy_until = 0;
     bit           op_pending = 0;
-    int unsigned  n_exec = 0, n_ignored = 0;
+    int unsigned  n_exec = 0, n_ignored = 0, n_reset = 0;
 
     function new(string name = "odve_qspi_flash_model");
         super.new(name);
@@ -28,8 +34,15 @@ class odve_qspi_flash_model extends uvm_object;
     function void update(longint now);
         if (op_pending && now >= busy_until) begin
             op_pending = 0;
-            wel = 0;
+            if (cfg.wel_fault != ODVE_QSPI_WEL_STUCK) wel = 0;
         end
+    endfunction
+
+    // the bus reset: device state back to its power-on values, array kept
+    function void reset();
+        wel = 0; qe = 0;
+        op_pending = 0; busy_until = 0;
+        n_reset++;
     endfunction
 
     function bit busy(longint now);
@@ -67,7 +80,7 @@ class odve_qspi_flash_model extends uvm_object;
     // data byte i sent for an accepted read-type command
     function bit [7:0] out_byte(bit [7:0] cmd, bit qpi, bit [23:0] addr, int unsigned i, longint now);
         case (cmd)
-            QSPI_RDSR1: return {6'b0, (busy(now) ? 1'b1 : wel), busy(now)};
+            QSPI_RDSR1: return {6'b0, (busy(now) ? (cfg.wel_fault != ODVE_QSPI_WEL_EARLY) : wel), busy(now)};
             QSPI_RDSR2: return {6'b0, qe, 1'b0};
             QSPI_RDID:  case (i % 3)
                             0: return cfg.mfr_id;
@@ -89,6 +102,7 @@ class odve_qspi_flash_model extends uvm_object;
         case (tr.cmd)
             QSPI_WREN: if (tr.nclk >= hdr) wel = 1;
             QSPI_WRDI: if (tr.nclk >= hdr) wel = 0;
+            QSPI_READ: if (cfg.wel_fault == ODVE_QSPI_WEL_SPURIOUS) wel = 1;
             QSPI_WRSR2: if (wel && exact && tr.wdata.size() == 1) begin
                 qe = tr.wdata[0][1];
                 start_op(now, cfg.tw);

@@ -19,6 +19,11 @@ odve/comp/agents/*/vrf/work/*/*/uvm_dpi.*
 odve/comp/agents/*/vrf/work/*/*/transcript
 # functional-coverage dumps written per run (FCOV=1); merged reports live in work/<variant>/cov/
 odve/comp/agents/*/vrf/work/*/*/cov.dump*
+# transaction traces (+ODVE_TR_TRACE, comp/common/trace)
+odve/comp/agents/*/vrf/work/*/*/tr_trace.*.log
+# regress.py's execution record of the last regression per list
+odve/comp/agents/*/vrf/work/*/regress_*.manifest.json
+odve/comp/agents/*/vrf/work/*/regress_*.junit.xml
 odve/comp/agents/*/vrf/work/*/cov/
 # python bytecode, anywhere
 __pycache__/

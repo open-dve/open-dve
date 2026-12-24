@@ -8,17 +8,35 @@ module top;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        rst_n <= 1'b1;
+    end
+
+    // Bus reset in the middle of traffic (reset_test): the global uvm_event
+    // "odve_bus_reset" asserts rst_n for RST_CYC cycles, changed at a falling
+    // clock edge so every posedge sampler sees a clean level.
+    localparam int unsigned RST_CYC = 8;
+    initial begin
+        uvm_event rst_ev;
+        rst_ev = uvm_event_pool::get_global("odve_bus_reset");
+        forever begin
+            rst_ev.wait_trigger();
+            @(negedge clk) rst_n = 1'b0;
+            repeat (RST_CYC) @(negedge clk);
+            rst_n = 1'b1;
+        end
     end
 
     odve_i2c_if i2c_if (.clk(clk), .rst_n(rst_n));
 
     // The target is the RTL below (default) or the slave agent
-    // (+i2c_slave=mem|seq, see tb/env/cc.sv). Open drain: the DUT's pulls
-    // reach the bus only when it is selected.
+    // (+i2c_slave=mem|seq), or both at different addresses (+i2c_slave=multi),
+    // see tb/env/cc.sv. Open drain: the DUT's pulls reach the bus only when
+    // it is selected.
     bit    dut_en = 1'b1;
     string slave_sel;
-    initial if ($value$plusargs("i2c_slave=%s", slave_sel)) dut_en = (slave_sel == "dut");
+    initial if ($value$plusargs("i2c_slave=%s", slave_sel)) dut_en = (slave_sel == "dut" || slave_sel == "multi");
 
     logic dut_scl_o, dut_scl_oe, dut_sda_o, dut_sda_oe;
     assign i2c_if.d_scl_o  = dut_scl_o;

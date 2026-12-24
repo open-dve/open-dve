@@ -9,7 +9,10 @@
 // top) - and the bus is resolved here with plain logic: the enabled
 // drivers' value, 1 (the board pull-ups on /WP, /HOLD and DO) when nobody
 // drives. io_ndrv[i] counts the drivers enabled on line i so the monitor can
-// flag contention (> 1) and an undriven line where data is expected (0).
+// flag contention (> 1) and an undriven line where data is expected (0);
+// f_io_oe is the flash side's per-lane enable (slave agent | RTL flash), so
+// the monitor can tell a released line from one actively driven to 1.
+// rst_n is the bus reset every agent component reacts to (see README).
 interface odve_qspi_if (
     input logic clk,
     input logic rst_n
@@ -24,6 +27,12 @@ interface odve_qspi_if (
     // resolved bus
     logic [3:0] io;
     logic [1:0] io_ndrv [4];
+    logic [3:0] f_io_oe;            // flash drivers' enables, per lane
+    // testbench only: a test sets rst_req to ask the TB top for a bus reset
+    // pulse on rst_n (the agent never drives it, it only reacts to rst_n)
+    logic       rst_req;
+
+    assign f_io_oe = s_io_oe | d_io_oe;
 
     for (genvar i = 0; i < 4; i++) begin : g_res
         wire [2:0] oe = {m_io_oe[i], s_io_oe[i], d_io_oe[i]};

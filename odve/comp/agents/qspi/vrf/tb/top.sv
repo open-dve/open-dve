@@ -5,12 +5,27 @@ module top;
     logic clk   = 1'b0;
     logic rst_n = 1'b0;
     always #5 clk = ~clk;
-    initial begin
-        repeat (3) @(posedge clk);
-        rst_n = 1'b1;
-    end
 
     odve_qspi_if qspi_if (.clk(clk), .rst_n(rst_n));
+
+    // power-on reset, then a RST_LEN-cycle rst_n pulse whenever a test raises
+    // qspi_if.rst_req (reset_test: reset in the middle of traffic)
+    localparam int RST_LEN = 4;
+    initial begin
+        qspi_if.rst_req = 1'b0;
+        repeat (3) @(posedge clk);
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        rst_n <= 1'b1;
+        forever begin
+            @(posedge clk);
+            if (qspi_if.rst_req === 1'b1) begin
+                rst_n <= 1'b0;
+                repeat (RST_LEN) @(posedge clk);
+                rst_n <= 1'b1;
+            end
+        end
+    end
 
     // Who is the flash (see tb/env/cc.sv): the RTL flash below
     // (+qspi_slave=dut, default) or the slave agent (+qspi_slave=mem|seq);

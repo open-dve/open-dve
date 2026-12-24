@@ -17,6 +17,17 @@ package odve_rffe_item_pkg;
         ODVE_RFFE_EXTL_RD = 6    // 0011_1BBB + 2 addr + 1..8 data  Extended Register Read Long
     } odve_rffe_kind_e;
 
+    // Bus park / SDATA ownership violations (doc/spec.md, "Bus park and
+    // ownership"): what the master driver injects (item.inj_park) and what
+    // the monitor counts (odve_rffe_mon::n_park, indexed by the value).
+    typedef enum int {
+        ODVE_RFFE_PARK_OK          = 0,
+        ODVE_RFFE_PARK_MISSING     = 1,   // the park cycle is not actively driven (only the bus keeper holds the line)
+        ODVE_RFFE_PARK_WRONG_OWNER = 2,   // a driver other than the expected owner drives the park cycle
+        ODVE_RFFE_PARK_EARLY       = 3,   // the owner releases SDATA before the falling edge
+        ODVE_RFFE_PARK_LATE        = 4    // the owner still drives SDATA after the permitted release latency
+    } odve_rffe_park_e;
+
     `include "odve_rffe_item.sv"
 endpackage
 `endif

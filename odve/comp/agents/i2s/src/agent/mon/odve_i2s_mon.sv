@@ -7,7 +7,9 @@
 //                  or a WS edge where none belongs)
 //   I2S_FRAME      a frame start after the wrong number of SCK periods, or
 //                  no frame start after a whole frame (constant frame length)
-//   I2S_X          SD or WS unknown at a sampling edge
+//   I2S_X          SCK unknown at a rising edge, SD or WS unknown at a
+//                  sampling edge, or an output enable unknown out of reset
+//                  (all checked before the value is used as a 2-state bit)
 //   I2S_PAD        a 1 outside the word bits of a slot (cfg.chk_pad)
 //   I2S_MONO       mono frame with left != right (cfg.mono)
 //   I2S_TIMING     SCK high or low shorter than 0.35T, or SD/WS changing
@@ -16,7 +18,11 @@
 //   I2S_CONTENTION two drivers enabled on SCK/WS or on SD at once
 //
 // After a WS/frame error the monitor drops the frame in progress and
-// resynchronises on the next frame start.
+// resynchronises on the next frame start. A bus reset (rst_n low, or a
+// falling rst_n edge since the last rising SCK - a controller in reset
+// stops SCK) does the same without any error: the partial frame is
+// discarded (counted in n_rst_drop, no coverage sample) and the SCK timing
+// check starts over.
 class odve_i2s_mon extends uvm_monitor;
     `uvm_component_utils(odve_i2s_mon)
 
@@ -25,7 +31,9 @@ class odve_i2s_mon extends uvm_monitor;
     odve_i2s_cfg        cfg;
 
     int unsigned n_frames = 0;
-    int unsigned n_ws_err = 0, n_frame_err = 0, n_other_err = 0;
+    int unsigned n_ws_err = 0, n_frame_err = 0, n_other_err = 0, n_x_err = 0;
+    int unsigned n_rst_drop = 0;          // partial frames discarded by a bus reset
+    int unsigned rst_cnt = 0;             // falling rst_n edges seen
 
     // Functional coverage of what actually went over the bus. The covergroup
     // itself is declared in odve_i2s_agent_pkg (package scope, standard
@@ -56,30 +64,48 @@ class odve_i2s_mon extends uvm_monitor;
             collect();
             check_timing();
             check_contention();
+            forever begin
+                @(negedge vif.rst_n);
+                rst_cnt++;
+            end
         join
     endtask
 
     task collect();
         int unsigned n = cfg.frame_len();
-        int unsigned pos = 0, u, slot, i;
+        int unsigned pos = 0, u, slot, i, seen_rst = 0;
         bit          synced = 0, win_ok = 0, pad_err = 0;
         logic        ws, sd, prev_ws = 1'bx;
+        bit          have_prev = 0;  // prev_ws valid (no X sentinel: Verilator is 2-state, 1'bx reads as 0)
         bit [31:0]   words [ODVE_I2S_MAX_SLOTS];
         forever begin
             @(posedge vif.sck);
-            if (vif.rst_n !== 1'b1) begin
-                synced = 0; win_ok = 0; prev_ws = 1'bx;
+            if (vif.rst_n !== 1'b1 || rst_cnt != seen_rst) begin
+                seen_rst = rst_cnt;
+                if (synced && win_ok) begin
+                    n_rst_drop++;
+                    `uvm_info(get_name(), $sformatf("bus reset: partial frame discarded (SCK period %0d of %0d)", pos, n), UVM_MEDIUM)
+                end
+                synced = 0; win_ok = 0; have_prev = 0;
+                if (vif.rst_n !== 1'b1) continue;
+            end
+            if ($isunknown(vif.sck)) begin
+                n_other_err++;
+                n_x_err++;
+                `uvm_error("I2S_X", $sformatf("%s: SCK unknown (%b)", get_full_name(), vif.sck))
+                synced = 0; win_ok = 0; have_prev = 0;
                 continue;
             end
             ws = vif.ws;
             sd = vif.sd;
             if ($isunknown(ws) || $isunknown(sd)) begin
                 n_other_err++;
+                n_x_err++;
                 `uvm_error("I2S_X", $sformatf("%s: WS=%b SD=%b at a rising SCK edge", get_full_name(), ws, sd))
-                synced = 0; win_ok = 0; prev_ws = 1'bx;
+                synced = 0; win_ok = 0; have_prev = 0;
                 continue;
             end
-            if (prev_ws === !cfg.ws_first() && ws === cfg.ws_first()) begin
+            if (have_prev && prev_ws === !cfg.ws_first() && ws === cfg.ws_first()) begin
                 if (synced && pos != n - 1) begin
                     n_frame_err++;
                     cov_err(2);
@@ -97,7 +123,8 @@ class odve_i2s_mon extends uvm_monitor;
                     synced = 0; win_ok = 0;
                 end
             end
-            prev_ws = ws;
+            prev_ws   = ws;
+            have_prev = 1;
             if (!synced) continue;
 
             if (ws !== cfg.ws_of(pos)) begin
@@ -152,6 +179,10 @@ class odve_i2s_mon extends uvm_monitor;
         if (!cfg.chk_timing) return;
         fork
             forever begin
+                @(negedge vif.rst_n);       // SCK may stop in reset: start the period measurement over
+                n_rise = 0;
+            end
+            forever begin
                 @(vif.sd or vif.ws);
                 t_chg = $realtime;
             end
@@ -188,6 +219,12 @@ class odve_i2s_mon extends uvm_monitor;
     task check_contention();
         forever begin
             @(vif.a_clk_oe or vif.d_clk_oe or vif.a_sd_oe or vif.d_sd_oe);
+            if (vif.rst_n === 1'b1 && $isunknown({vif.a_clk_oe, vif.d_clk_oe, vif.a_sd_oe, vif.d_sd_oe})) begin
+                n_other_err++;
+                n_x_err++;
+                `uvm_error("I2S_X", $sformatf("%s: output enable unknown: SCK/WS agent %b other side %b, SD agent %b other side %b",
+                                              get_full_name(), vif.a_clk_oe, vif.d_clk_oe, vif.a_sd_oe, vif.d_sd_oe))
+            end
             if (vif.a_clk_oe === 1'b1 && vif.d_clk_oe === 1'b1) begin
                 n_other_err++;
                 `uvm_error("I2S_CONTENTION", $sformatf("%s: SCK/WS driven by the agent and the other side at once", get_full_name()))
@@ -200,6 +237,7 @@ class odve_i2s_mon extends uvm_monitor;
     endtask
 
     virtual function void report_phase(uvm_phase phase);
-        `uvm_info(get_name(), $sformatf("%0d frames observed, %0d WS errors, %0d frame-length errors, %0d other errors", n_frames, n_ws_err, n_frame_err, n_other_err), UVM_LOW)
+        `uvm_info(get_name(), $sformatf("%0d frames observed, %0d WS errors, %0d frame-length errors, %0d other errors (%0d X/Z), %0d partial frames dropped by a reset",
+                                        n_frames, n_ws_err, n_frame_err, n_other_err, n_x_err, n_rst_drop), UVM_LOW)
     endfunction
 endclass

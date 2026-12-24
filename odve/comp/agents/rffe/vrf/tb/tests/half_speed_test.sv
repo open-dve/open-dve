@@ -1,5 +1,5 @@
 // Half-speed reads: the master clocks the read data frames at half the SCLK
-// rate and samples them on the following rising edge; the monitor must see
+// rate and samples them at the falling edge; the monitor must see
 // every read as half speed and the data must still match. REQ-RFFE-024.
 class half_speed_test extends base_test;
     `uvm_component_utils(half_speed_test)

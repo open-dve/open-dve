@@ -15,6 +15,13 @@
 // Frames with fewer than cfg.pre_min preamble ones, undefined C22 opcodes,
 // other addresses, absent MMDs or (write) a TA other than 10 are not
 // answered: the line is left to the pull-up.
+//
+// Bus reset (rst_n low): the frame in progress is dropped (MDIO released at
+// once, a partial write-type frame is not applied) and, in MEM mode, the
+// register model goes back to its reset values (odve_mdio_phy_model::reset).
+// In SEQ mode the responding sequence resets its own model (it watches
+// rst_n through the slave sequencer's cfg). The request/response handshake
+// with the sequence takes no simulation time and is never cut by a reset.
 class odve_mdio_slv_drv extends uvm_driver #(odve_mdio_item);
     `uvm_component_utils(odve_mdio_slv_drv)
 
@@ -22,7 +29,9 @@ class odve_mdio_slv_drv extends uvm_driver #(odve_mdio_item);
     odve_mdio_cfg        cfg;
     odve_mdio_phy_model  model;   // MEM mode
     uvm_analysis_port #(odve_mdio_item) req_port;
-    int unsigned n_resp = 0;
+    int unsigned n_resp  = 0;
+    int unsigned n_reset = 0;
+    protected bit busy = 0;     // in the (zero-time) handshake with the responding sequence
 
     function new(string name = "odve_mdio_slv_drv", uvm_component parent = null);
         super.new(name, parent);
@@ -55,27 +64,48 @@ class odve_mdio_slv_drv extends uvm_driver #(odve_mdio_item);
             hit = model.claims(req);
             if (hit) d = model.access(req);
         end else begin
+            busy = 1;
             req_port.write(req);
             seq_item_port.get_next_item(rsp);
             hit = rsp.resp;
             d   = rsp.data;
             seq_item_port.item_done();
+            busy = 0;
         end
     endtask
 
     virtual task run_phase(uvm_phase phase);
-        bit              b, hit;
-        bit [15:0]       v, d;
-        bit [1:0]        st, op;
-        int unsigned     ones;
-        odve_mdio_item   req;
         if (cfg.slv_mode == ODVE_MDIO_SLV_MEM) begin
             model = odve_mdio_phy_model::type_id::create("model");
             model.configure(cfg);
         end
         vif.phy_oe <= 1'b0;
         vif.phy_o  <= 1'b1;
-        wait (vif.rst_n === 1'b1);
+        forever begin
+            wait (vif.rst_n === 1'b1);
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    frames();
+                    begin
+                        wait (vif.rst_n !== 1'b1);
+                        wait (busy == 0);
+                    end
+                join_any
+                disable fork;
+            end join
+            vif.phy_oe <= 1'b0;
+            vif.phy_o  <= 1'b1;
+            if (model != null) model.reset();
+            n_reset++;
+        end
+    endtask
+
+    protected task frames();
+        bit              b, hit;
+        bit [15:0]       v, d;
+        bit [1:0]        st, op;
+        int unsigned     ones;
+        odve_mdio_item   req;
         forever begin
             ones = 0;
             forever begin

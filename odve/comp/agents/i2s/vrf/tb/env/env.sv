@@ -13,6 +13,8 @@ class env extends uvm_env;
     odve_i2s_cfg        cfg_tx, cfg_ra, cfg_rx;
     odve_i2s_mon        mon_a, mon_b;
     scb                 scb_o;
+    // transaction traces, one per bus monitor (+ODVE_TR_TRACE -> tr_trace.trc_a.log, tr_trace.trc_b.log)
+    odve_tr_trace #(odve_i2s_item) trc_a, trc_b;
     virtual dut_cfg_if  dcfg;
 
     function new(string name = "env", uvm_component parent = null);
@@ -64,8 +66,16 @@ class env extends uvm_env;
             agt_ra = odve_i2s_agent::type_id::create("agt_ra", this);
         end
         scb_o = scb::type_id::create("scb_o", this);
+        trc_a = odve_tr_trace#(odve_i2s_item)::type_id::create("trc_a", this);
+        if (tc.has_dut()) trc_b = odve_tr_trace#(odve_i2s_item)::type_id::create("trc_b", this);
         scb_o.check   = tc.scb_check;
+        scb_o.a_vif   = a_vif;
         scb_o.has_dut = tc.has_dut();
+        if (tc.has_dut()) scb_o.dcfg = dcfg;
+        scb_o.t_sck     = 2 * tc.sck_half_ns;
+        scb_o.n_per     = tc.nslots * tc.slen;
+        scb_o.rx_master = tc.has_dut() && tc.a_clk == "rx";
+        scb_o.tx_master = tc.has_dut() && tc.b_clk == "tx";
 
         // DUT configuration pins (static for the run)
         dcfg.fmt       = 2'(int'(tc.fmt));
@@ -84,5 +94,7 @@ class env extends uvm_env;
         agt_tx.drv.sent_port.connect(scb_o.sent_imp);
         mon_a.item_collected_port.connect(scb_o.a_imp);
         if (mon_b != null) mon_b.item_collected_port.connect(scb_o.b_imp);
+        mon_a.item_collected_port.connect(trc_a.analysis_export);
+        if (mon_b != null) mon_b.item_collected_port.connect(trc_b.analysis_export);
     endfunction
 endclass : env

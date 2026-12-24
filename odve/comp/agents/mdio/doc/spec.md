@@ -15,8 +15,10 @@ share the wires: **Clause 22** (32 PHYs x 32 registers) and **Clause 45**
 | R3 | Wikipedia, "Management Data Input/Output" | retrieved 2026-11-15 | https://en.wikipedia.org/wiki/Management_Data_Input/Output | public | 32-bit preamble, MDC up to 2.5 MHz (400 ns), STA setup/hold 10 ns around the MDC rising edge, PHY output valid 0..300 ns after the rising edge, pull-up 1.5..10 kOhm, one STA and up to 32 PHYs |
 | R4 | Texas Instruments, DP83867E/IS/CS Ethernet PHY datasheet, SNLS504 (MDIO frame format section) | SNLS504G | https://www.ti.com/document-viewer/DP83867E/datasheet/ | public | read TA: nobody drives the first bit, the PHY drives 0 on the second; write TA = 10; MDIO pull-up holds the line high in idle and TA; data latched on the MDC rising edge; MDC need not be continuous |
 | R5 | Linux kernel netdev mailing list, R. King, Clause 45 opcode list (lore.kernel.org/netdev) | 2021 | https://lore.kernel.org/netdev/Ycr5Cna76eg2B0An@shell.armlinux.org.uk/ | public | cross-check of the Clause 45 opcodes 00 address / 01 write / 10 post-read-increment-address / 11 read (search-result summary only) |
+| R6 | IEEE Std 802.3-2005, Section Four, Clause 45.3 (MDIO interface) | 2005 edition | https://akkit.org/info/network/802.3-2005_section4.pdf (page 121) | public copy; read 2026-12-21 for 45.3 only | post-read-increment-address saturation at 65535 (45.3), read/post-read-increment turnaround (45.3.7) |
 
-The IEEE text itself was not read. Everything below follows R2-R4, which
+Of the IEEE text only Clause 45.3 of the 2005 edition (R6) was read, for
+the post-read-increment rule; everything else follows R2-R4, which
 agree with each other; where the agent makes a choice the standard may
 define differently, it is listed under "not modelled" or marked as a design
 choice of the DUT.
@@ -106,6 +108,8 @@ PHY o   ======================== +3 clk X=======   RTL PHY: 2-flop sync + edge d
 | PHY drives outside TA[0]+data of a read it answers | contention with the next STA bits | monitor `MDIO_IDLE`, `MDIO_CONT` |
 | MDIO changes too close to the MDC rising edge | sampling error | monitor `MDIO_SETUP`/`MDIO_HOLD` |
 | no PHY at the address / MMD absent | read returns FFFF | scoreboard (expects no answer) |
+| X/Z on MDIO or a driver enable at an MDC rising edge | undefined sample | monitor `MDIO_XZ` (4-state simulators) |
+| bus reset (`rst_n` low) during a frame | the frame is abandoned: PHYs release MDIO and return every register and address register to its reset value; a partial write is not applied | PHY / agent (README "Reset"); monitor discards the partial frame, scoreboard resets its model |
 
 ## 6. Timing parameters the agent models
 
@@ -121,7 +125,9 @@ PHY o   ======================== +3 clk X=======   RTL PHY: 2-flop sync + edge d
 
 Modelled:
 - Clause 22 read/write; Clause 45 address, write, read, post-read-increment
-  (with 16-bit wrap of the address register).
+  (the address register saturates: 65535 is not incremented, IEEE 802.3-2005
+  45.3 - "For the case where the MMD's address register contains 65 535, the
+  MMD shall not increment the address register").
 - Explicit per-driver output enables, pull-up resolution, contention check.
 - 32-bit preamble requirement on the PHY side (frames with fewer ones are
   followed but ignored), counted as every 1 on MDIO since the previous frame

@@ -118,7 +118,10 @@ Test-Logic-Reset. TRST_n low does it immediately and asynchronously (R2).
 
 ## Instructions and data registers (as modelled)
 
-The IR must be at least 2 bits (R2); this agent's TAP uses 4.
+The IR must be at least 2 bits (R2); this agent's TAP uses 4 by default
+(`ir_len` of the model, `IRLEN` of the RTL, 4..8 there); the opcodes below
+are zero-extended to a longer IR, BYPASS is all ones in every length. The
+testbench's two-TAP chain has a 4-bit and a 5-bit TAP.
 
 | Instruction | Opcode | Data register | Capture | Update |
 |-------------|--------|---------------|---------|--------|
@@ -144,13 +147,28 @@ which is why its first bit out is 0). In this model TRST_n (and power-on
 reset) also clear USERDATA and the boundary update latch; a reset through
 TMS does not.
 
+Boundary-controlled output pins (`pins_o`, 8 per TAP): while the instruction
+is EXTEST they carry the boundary update latch - the value PRELOAD put
+there, then whatever each Update-DR latches; under every other instruction
+(SAMPLE/PRELOAD, BYPASS, IDCODE, USERDATA, unassigned) and after any reset
+they carry the core logic's own value (`core_i`), so SAMPLE/PRELOAD can load
+the latch without disturbing the system (R2, R4: EXTEST drives the pins from
+the boundary register, SAMPLE/PRELOAD does not). The pins switch at the
+falling TCK of Update-IR (instruction) or Update-DR (latch), and of
+Test-Logic-Reset (IDCODE selected).
+
 ## Daisy chain
 
 TDI -> TAP0 -> TAP1 -> TDO. An IR scan is the concatenation of every TAP's
-IR (8 bits for two 4-bit TAPs); bits shifted first end up in the TAP nearest
-TDO. A DR scan is the concatenation of the registers each TAP's instruction
-selects (two IDCODEs = 64 bits, two BYPASS = 2 bits). Captured IR of the
-chain shifted out = `0001` of the last TAP followed by `0001` of the first.
+IR (9 bits for the testbench's 4-bit TAP0 and 5-bit TAP1); bits shifted
+first end up in the TAP nearest TDO. A DR scan is the concatenation of the
+registers each TAP's instruction selects (two IDCODEs = 64 bits, two BYPASS
+= 2 bits). Captured IR of the chain shifted out = `00001` of the last TAP
+followed by `0001` of the first. Which instruction each TAP holds can only
+be told from the scan with the chain description (each TAP's IR length,
+e.g. from BSDL files; here from the TB configuration): the monitor takes it
+in `cfg.tap_ir_len` and reports every TAP's instruction after each
+Update-IR.
 
 ## Error / abnormal conditions
 
@@ -159,8 +177,12 @@ can observe:
 
 - TDO enabled outside Shift-IR/Shift-DR, or disabled inside them;
 - a Capture-IR pattern whose first two bits out are not 1, 0;
-- unknown (X/Z) TMS/TDI at a rising TCK, unknown TDO while shifting;
-- TRST_n in the middle of a scan: the scan is abandoned, nothing is updated.
+- unknown (X/Z) TCK/TRST_n/TMS at a rising TCK, unknown TDI/TDO while shifting;
+- TRST_n in the middle of a scan: the scan is abandoned, nothing is updated;
+- TMS=1 for 5 TCKs in the middle of a scan: not abandoned - the path leaves
+  Shift through Exit1 and Update, so the partly shifted IR/DR value is
+  latched, and then Test-Logic-Reset selects IDCODE (the latched DR value,
+  e.g. USERDATA, stays).
 
 ## Timing parameters the agent models
 
@@ -175,9 +197,10 @@ can observe:
 Modelled: TCK/TMS/TDI/TDO/TRST_n; all 16 states and 32 arcs; reset by 5x
 TMS=1 and by TRST_n; IR and DR scans of 0..256 bits; Pause with Exit2
 resume and Exit2 -> Update; Run-Test/Idle cycles; BYPASS, IDCODE,
-SAMPLE/PRELOAD, EXTEST (8-bit boundary register), USERDATA (32-bit R/W);
-unassigned opcodes as BYPASS; two-TAP daisy chain; TDO 3-state as an
-explicit enable.
+SAMPLE/PRELOAD, EXTEST (8-bit boundary register driving the pins under
+EXTEST only), USERDATA (32-bit R/W); unassigned opcodes as BYPASS; IR
+lengths 4..8 per TAP; two-TAP daisy chain with different IR lengths; TDO
+3-state as an explicit enable.
 
 Not modelled: the real boundary-scan cell structure, BSDL, INTEST, CLAMP,
 HIGHZ, USERCODE, RUNBIST and other optional instructions; IEEE 1149.1-2013

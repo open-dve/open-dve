@@ -12,15 +12,15 @@ package odve_i2c_agent_pkg;
 
     // Functional coverage of what went over the bus (doc/fcov-plan.md 4.1),
     // sampled by the monitor once per transfer through `odve_cov_sample.
-    //   kind     0 write, 1 read, 2 combined write-read (odve_i2c_kind_e)
+    //   kind     0 write, 1 read, 2 combined write-read, 3 any other segment pattern (odve_i2c_kind_e)
     //   addr10   10-bit addressing
     //   nwr/nrd  bytes written (register pointer included) / read
-    //   addr_ack address acknowledged; wr_nack a written byte was NACKed
+    //   addr_ack every address byte acknowledged; wr_nack a written byte was NACKed
     //   special  0 plain, 1 general call, 2 aborted (START/STOP inside a byte)
     //   stretch  a target stretched SCL
 `ifdef ODVE_COV_NATIVE
     covergroup odve_i2c_cg with function sample(int kind, bit addr10, int nwr, int nrd, bit addr_ack, bit wr_nack, int special, bit stretch);
-        cp_kind:    coverpoint kind     { bins wr = {0}; bins rd = {1}; bins wr_rd = {2}; }
+        cp_kind:    coverpoint kind     { bins wr = {0}; bins rd = {1}; bins wr_rd = {2}; bins raw = {3}; }
         cp_addr10:  coverpoint addr10   { bins a7 = {0}; bins a10 = {1}; }
         cp_nwr:     coverpoint nwr      { bins none = {0}; bins one = {1}; bins few = {[2:4]}; bins many = {[5:16]}; bins wrap = {[17:$]}; }
         cp_nrd:     coverpoint nrd      { bins none = {0}; bins one = {1}; bins few = {[2:4]}; bins many = {[5:16]}; bins wrap = {[17:$]}; }

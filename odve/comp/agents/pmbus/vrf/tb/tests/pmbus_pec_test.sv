@@ -1,7 +1,9 @@
 // PEC with PMBus (Part II 10.8.1, SMBus 6.4): every command read and written
 // with PEC; then each writable command with a wrong PEC: NACKed, not carried
-// out, STATUS_CML bit 5, SMBALERT#. The monitor's SMB_PEC check is demoted
-// and counted. REQ-PMB-012, 017.
+// out (the register it addressed read back unchanged), STATUS_CML bit 5,
+// SMBALERT#. A CLEAR_FAULTS with a wrong PEC must keep the fault bits that
+// were already set. The monitor's SMB_PEC check is demoted and counted.
+// REQ-PMB-012, 015, 017.
 class pmbus_pec_test extends base_test;
     `uvm_component_utils(pmbus_pec_test)
 
@@ -43,12 +45,15 @@ class pmbus_pec_test extends base_test;
         bad(PMB_WRITE, PMB_OPERATION, '{8'h08});
         expect_val(PMB_OPERATION, 16'h0088, 1);
         bad(PMB_WRITE, PMB_ON_OFF_CONFIG, '{8'h00});
+        expect_val(PMB_ON_OFF_CONFIG, 16'h0018, 1);
         bad(PMB_WRITE, PMB_VOUT_COMMAND, '{8'h00, 8'h03});
         expect_val(PMB_VOUT_COMMAND, 16'h0280, 1);
         expect_val(PMB_READ_VOUT, 16'h0280, 1);
         wr_byte(PMB_PAGE, 8'h09);                     // invalid data, CML bit 6 ...
         bad(PMB_WRITE, PMB_STATUS_CML, '{8'h40}, 8'h60);   // ... not cleared by a write with a wrong PEC
-        bad(PMB_SEND, PMB_CLEAR_FAULTS, none);
+        wr_byte(PMB_PAGE, 8'h09);                     // invalid data, CML bit 6 ...
+        bad(PMB_SEND, PMB_CLEAR_FAULTS, none, 8'h60); // ... kept by a CLEAR_FAULTS with a wrong PEC
+        expect_val(PMB_PAGE, 16'h0000, 1);
         phase.drop_objection(this);
     endtask : run_phase
 

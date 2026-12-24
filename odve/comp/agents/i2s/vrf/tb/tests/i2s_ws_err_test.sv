@@ -42,7 +42,8 @@ class i2s_ws_err_test extends base_test;
         tc.scb_check = 0;
     endfunction
 
-    // no all-zero frames: they would not count as received (idle frames)
+    // no zero samples: with checks off, port B counts only the non-zero
+    // frames it can resynchronise on (scb match_resync)
     virtual function odve_i2s_base_seq make_seq();
         odve_i2s_base_seq seq = odve_i2s_frame_seq::type_id::create("frames");
         seq.w_val = '{70, 0, 10, 10, 10};

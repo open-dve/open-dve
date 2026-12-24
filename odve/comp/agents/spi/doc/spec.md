@@ -112,7 +112,25 @@ data to the receive register only after the last bit, 4.4.2/4.4.3).
 | `tL`, `tT`, `tI` shorter than the minimum | monitor | `SPI_LEAD`, `SPI_TRAIL`, `SPI_IDLE` |
 | two MISO drivers enabled | monitor | `SPI_MISO_CONT` |
 | no MISO driver at a sampling edge | monitor | `SPI_MISO_Z` |
+| a MISO driver of a deselected chip select enabled at a sampling edge | monitor | `SPI_MISO_OWN` |
+| a slave's MISO enable on more than `miso_release` cycles after its `cs_n` rose | monitor | `SPI_MISO_REL` |
+| MOSI/MISO changes on a sampling edge or between it and the next shift edge | monitor | `SPI_EDGE` (cycle level, not analog setup/hold) |
 | `cs_n` rises mid-word (abort) | monitor reports `partial_bits`; slaves drop the word | scoreboard |
+| X/Z on SCK or a `cs_n`, or on MOSI/MISO at a sampling edge | monitor | `SPI_XZ` (4-state simulators only) |
+
+## Bus reset (odve)
+
+The block guide's reset puts the SPI module in its idle state (registers
+at their reset values); its slave here is a register file with a reset
+input. The odve RTL slave and the slave agent react to the testbench reset
+`rst_n` (the interface's reset input) at any time, also mid-frame:
+
+| Who | On rst_n low |
+| --- | --- |
+| slave (RTL and slave agent) | MISO released; the frame in progress abandoned - words completed before the reset had already taken effect, the incomplete one never does; every register back to 0 |
+| master driver | drops the frame at once (every `cs_n` high, SCK to the slave's CPOL, MOSI 0), completes the item after the release with `rst_cut = 1`; tI counts from the release |
+| monitor | discards the partial frame (no item, no coverage, no protocol error), publishes a marker item (`rst_mark`); no checks while rst_n is low |
+| TB scoreboard | on the marker: both register-file models back to 0 |
 
 ## Timing parameters the agent models
 
@@ -133,7 +151,8 @@ cycles after SS falls).
 Modelled: master and slave roles, the four CPOL/CPHA modes, MSB/LSB first,
 word widths 1..32, multi-word frames with optional inter-word gaps, several
 chip selects with a format each, tL/tT/tI generation and checking, MISO
-ownership (contention, undriven), abort mid-word, configurable SCK rate.
+ownership (contention, undriven), abort mid-word, configurable SCK rate,
+the bus reset above, X/Z checks on a 4-state simulator.
 
 Not modelled: mode fault (MODF, 4.7.1) and multi-master operation; the
 bidirectional single-wire mode (SPC0/BIDIROE, MOMI/SISO, 4.6.2); the SS

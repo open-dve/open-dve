@@ -83,7 +83,8 @@ package odve_qspi_item_pkg;
     endfunction
 
     // what a reactive slave driver asks its sequence (cfg.slv_mode == SEQ)
-    typedef enum { ODVE_QSPI_REQ_NONE, ODVE_QSPI_REQ_DECODE, ODVE_QSPI_REQ_BYTE, ODVE_QSPI_REQ_END } odve_qspi_slv_req_e;
+    // (REQ_RESET: the bus reset asserted - put the flash in its reset state)
+    typedef enum { ODVE_QSPI_REQ_NONE, ODVE_QSPI_REQ_DECODE, ODVE_QSPI_REQ_BYTE, ODVE_QSPI_REQ_END, ODVE_QSPI_REQ_RESET } odve_qspi_slv_req_e;
 
     function automatic int unsigned odve_qspi_hdr_clks(odve_qspi_fmt_t f);
         return 8 / f.cmd_lanes + (f.addr_lanes ? 24 / f.addr_lanes : 0) + f.mode_clks + f.dummy_clks;

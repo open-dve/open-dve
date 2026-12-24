@@ -31,6 +31,9 @@ interface odve_spi_if (
     // resolved bus
     logic           miso;
     int unsigned    miso_ndrv;
+    // testbench only: a test sets rst_req to ask the TB top for a bus reset
+    // pulse on rst_n (no agent drives it; they all react to rst_n)
+    logic           rst_req;
 
     assign miso      = (|{s_miso_oe, d_miso_oe}) ? |({s_miso, d_miso} & {s_miso_oe, d_miso_oe}) : 1'b1;
     assign miso_ndrv = $countones({s_miso_oe, d_miso_oe});

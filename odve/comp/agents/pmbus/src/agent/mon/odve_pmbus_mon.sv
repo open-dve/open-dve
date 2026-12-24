@@ -9,6 +9,12 @@
 //     Alert Response Address is the exception)
 //   * a command sent with another SMBus protocol than its Table 31
 //     transaction type
+// Bus reset (rst_n of cfg.i2c_vif falls): the tracked PAGE returns to 0, the
+// reset value of the device profile (doc/spec.md "Device profile");
+// vout_exp is kept (VOUT_MODE is read-only in this profile, so a reset
+// does not change it). The command the reset cut off is never reported
+// (the i2c monitor discards it). No pins are sampled here: the X/Z checks
+// are in the i2c and smbus monitors below.
 class odve_pmbus_mon extends uvm_monitor;
     `uvm_component_utils(odve_pmbus_mon)
 
@@ -31,6 +37,17 @@ class odve_pmbus_mon extends uvm_monitor;
         item_collected_port = new("item_collected_port", this);
     endfunction
 
+    virtual task run_phase(uvm_phase phase);
+        virtual odve_i2c_if b = cfg.i2c_vif;
+        if (b == null) return;
+        wait (b.rst_n === 1'b1);
+        forever begin
+            wait (b.rst_n !== 1'b1);
+            page = 0;
+            wait (b.rst_n === 1'b1);
+        end
+    endtask
+
     function void proto_err(string msg);
         n_proto_err++;
         `uvm_error("PMB_PROTO", msg)
@@ -49,6 +66,7 @@ class odve_pmbus_mon extends uvm_monitor;
         p.pec   = m.pec_present;
         p.pec_present = m.pec_present;
         p.pec_ok = m.pec_ok;
+        p.rd_excess = m.rd_excess;
         p.ack   = m.ack;
         p.nack_byte = m.nack_byte;
         p.complete = m.complete;

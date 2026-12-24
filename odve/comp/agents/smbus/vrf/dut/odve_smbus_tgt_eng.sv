@@ -15,7 +15,10 @@
 //   * a write message is handed to the device (wr_p) at STOP when complete
 //     and error free; shorter messages are dropped
 //   * reads: after Sr the device's response bytes (rd_len, rd_data at
-//     rd_idx), then the PEC, then FFh (past the PEC: ERR_OTHER); a read right
+//     rd_idx), then the PEC, then FFh for as long as the controller keeps
+//     ACKing (past the PEC: ERR_OTHER; PMBus Part II 10.8.6). The byte
+//     counters saturate and past_pec latches, so no over-read length wraps
+//     back into the response; a read right
 //     after START is Receive Byte (recv_data) or, when no byte was clocked
 //     out, Quick Command read; a write of no byte is Quick Command write
 //   * clock-low timeout (TMO_CYC): ERR_TMO; START/STOP inside a byte: ERR_OTHER
@@ -80,6 +83,7 @@ module odve_smbus_tgt_eng #(
     logic [7:0] crc, cmd, wcnt, rcnt, ntx, rsp_len;
     logic [8:0] exp_len;          // bytes after the command; exp_known = 0 until a block count
     logic       exp_known, cmd_valid, bad, rd_start, ara, rd_seg, rsp_recv, addressed, msg_restart;
+    logic       past_pec;         // the PEC of this read segment has been loaded: only FFh follows
     logic [2:0] kind;
     logic [5:0] errs;
 
@@ -88,7 +92,9 @@ module odve_smbus_tgt_eng #(
 
     wire [7:0] nc     = crc8(crc, rx_data);
     wire [7:0] j      = wcnt - 8'h01;
-    wire [7:0] tx_byte = ara      ? ((rcnt == 8'h00) ? {ADDR, 1'b0} : (rcnt == 8'h01) ? crc : 8'hFF)
+    wire       pec_now = (ara || rsp_recv) ? (rcnt == 8'h01) : (rcnt == rsp_len);
+    wire [7:0] tx_byte = past_pec ? 8'hFF
+                       : ara      ? ((rcnt == 8'h00) ? {ADDR, 1'b0} : (rcnt == 8'h01) ? crc : 8'hFF)
                        : rsp_recv ? ((rcnt == 8'h00) ? recv_data    : (rcnt == 8'h01) ? crc : 8'hFF)
                        : (rcnt < rsp_len) ? rd_data : (rcnt == rsp_len) ? crc : 8'hFF;
 
@@ -105,7 +111,7 @@ module odve_smbus_tgt_eng #(
         if (!rst_n) begin
             crc <= 8'h00; cmd <= 8'h00; wcnt <= 8'h00; rcnt <= 8'h00; ntx <= 8'h00; rsp_len <= 8'h00;
             exp_len <= 9'h0; exp_known <= 1'b0; cmd_valid <= 1'b0; bad <= 1'b0; rd_start <= 1'b0;
-            ara <= 1'b0; rd_seg <= 1'b0; rsp_recv <= 1'b0; addressed <= 1'b0; msg_restart <= 1'b0;
+            ara <= 1'b0; rd_seg <= 1'b0; rsp_recv <= 1'b0; addressed <= 1'b0; msg_restart <= 1'b0; past_pec <= 1'b0;
             kind <= 3'd0; errs <= 6'h0; wbuf <= '0; wlen <= 8'h00;
             rx_ack <= 1'b0; rx_tx <= 1'b0; tx_data <= 8'hFF;
             wr_p <= 1'b0; quick_p <= 1'b0; quick_rw <= 1'b0; ara_done_p <= 1'b0; err_p <= 1'b0; err_mask <= 6'h0;
@@ -167,6 +173,7 @@ module odve_smbus_tgt_eng #(
                     rd_seg <= rx_data[0];
                     rcnt <= 8'h00;
                     ntx <= 8'h00;
+                    past_pec <= 1'b0;
                     rsp_len <= (rx_data[0] && msg_restart && cmd_valid && q_rd_ok) ? rd_len : 8'h00;
                 end else if (addressed && !rd_seg) begin
                     crc <= nc;
@@ -213,11 +220,11 @@ module odve_smbus_tgt_eng #(
             if (tx_p) begin
                 tx_data <= tx_byte;
                 crc     <= crc8(crc, tx_byte);
-                rcnt    <= rcnt + 8'h01;
-                if (!ara && !rsp_recv && rcnt > rsp_len) errs[ERR_OTHER] <= 1'b1;
-                if ((ara || rsp_recv) && rcnt > 8'h01) errs[ERR_OTHER] <= 1'b1;
+                if (rcnt != 8'hFF) rcnt <= rcnt + 8'h01;          // saturates: no wrap into the response
+                if (pec_now) past_pec <= 1'b1;
+                if (past_pec) errs[ERR_OTHER] <= 1'b1;            // a byte past the PEC was requested
             end
-            if (mack_p) ntx <= ntx + 8'h01;
+            if (mack_p && ntx != 8'hFF) ntx <= ntx + 8'h01;   // only zero / non-zero matters
         end
     end
 endmodule

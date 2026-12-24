@@ -41,6 +41,7 @@ class odve_qspi_cfg extends uvm_object;
     bit [7:0]    type_spi  = 8'h40;          //   memory type in SPI mode,
     bit [7:0]    type_qpi  = 8'h60;          //   in QPI mode,
     bit [7:0]    cap_id    = 8'h0D;          //   capacity 2^13 bytes
+    odve_qspi_wel_fault_e wel_fault = ODVE_QSPI_WEL_NONE;   // fault injection (TB checker tests only)
 
     function new(string name = "odve_qspi_cfg");
         super.new(name);

@@ -196,5 +196,56 @@ class IndexTest(unittest.TestCase):
         self.assertEqual(err["error"]["code"], -32601)
 
 
+class NestedFilelistTest(unittest.TestCase):
+    """A nested filelist edited after the first build must be re-read on the
+    next refresh (it used to be stored once and kept), and one no longer
+    nested must leave the index. Lists only, no tags or elaboration."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="odve-index-nested-")
+        files = dict(FILES)
+        files[f"{AGENT}/vrf/tb/extra.f"] = "${ODVE_FOO}/vrf/tb/top.sv\n"
+        files[f"{AGENT}/vrf/list/fl_tb.f"] += "-f ${ODVE_FOO}/vrf/tb/extra.f\n"
+        for p, text in files.items():
+            self._write(p, text)
+        os.makedirs(os.path.join(self.root, ".odve-index"))
+        build.build(self.root, elab=False, do_tags=False)
+        self.con = connect(self.root)
+
+    def tearDown(self):
+        self.con.close()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _write(self, p, text):
+        ap = os.path.join(self.root, p)
+        os.makedirs(os.path.dirname(ap), exist_ok=True)
+        with open(ap, "w") as f:
+            f.write(text)
+        return ap
+
+    def _files(self, fl):
+        return queries.fl_resolve(self.con, self.root, fl)["files"]
+
+    def test_edited_nested_list_is_refreshed(self):
+        self.assertEqual(self._files(f"{AGENT}/vrf/tb/extra.f"), [f"{AGENT}/vrf/tb/top.sv"])
+        self._write(f"{AGENT}/vrf/tb/new.sv", "module new_mod; endmodule\n")
+        ap = self._write(f"{AGENT}/vrf/tb/extra.f", "${ODVE_FOO}/vrf/tb/new.sv\n")
+        build.update(self.root, [ap], elab="none")
+        self.assertEqual(self._files(f"{AGENT}/vrf/tb/extra.f"), [f"{AGENT}/vrf/tb/new.sv"])
+        # the list/ one is nested too (fl_tb.f -> agent.f), and is refreshed the same way
+        ap = self._write(f"{AGENT}/list/agent.f", "${ODVE_FOO}/intf/foo_if.sv\n")
+        build.update(self.root, [ap], elab="none")
+        self.assertEqual(self._files(f"{AGENT}/list/agent.f"), [f"{AGENT}/intf/foo_if.sv"])
+
+    def test_list_no_longer_nested_is_dropped(self):
+        ap = self._write(f"{AGENT}/vrf/list/fl_tb.f", FILES[f"{AGENT}/vrf/list/fl_tb.f"])
+        build.update(self.root, [ap], elab="none")
+        paths = {r["path"] for r in self.con.execute("SELECT path FROM filelists")}
+        self.assertNotIn(f"{AGENT}/vrf/tb/extra.f", paths)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM fl_entries WHERE filelist = ?",
+                                          (f"{AGENT}/vrf/tb/extra.f",)).fetchone()[0], 0)
+        self.assertIn(f"{AGENT}/list/agent.f", paths)
+
+
 if __name__ == "__main__":
     unittest.main()

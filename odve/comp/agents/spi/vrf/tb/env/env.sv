@@ -12,6 +12,8 @@ class env extends uvm_env;
     odve_spi_agent agt_s[2];     // slave agents, when +spi_slave=mem|seq
     odve_spi_cfg   cfg_s[2];
     scb            scb_o;
+    // transaction trace of the master monitor (+ODVE_TR_TRACE -> tr_trace.trc_mst.log)
+    odve_tr_trace #(odve_spi_item) trc;
     virtual spi_strap_if strap;
 
     function new(string name = "env", uvm_component parent = null);
@@ -53,11 +55,13 @@ class env extends uvm_env;
             end
         end
         scb_o = scb::type_id::create("scb_o", this);
+        trc = odve_tr_trace#(odve_spi_item)::type_id::create("trc_mst", this);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.spi_imp);
+        agt.mon.item_collected_port.connect(trc.analysis_export);
     endfunction
 
     function void drive_straps();

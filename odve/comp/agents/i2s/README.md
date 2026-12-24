@@ -22,15 +22,29 @@ A transmitter takes its frames from the sequencer (`cfg.src =
 ODVE_I2S_SRC_SEQ`, `try_next_item` at each frame start, an idle all-zero
 frame when nothing is pending, `item.gap` idle frames before an item) or
 generates `cfg.gen_frames` frames itself (`ODVE_I2S_SRC_GEN`, the
-autonomous counterpart of apb's `SLV_MEM`). Every frame it puts on the bus
-is published on `drv.sent_port`.
+autonomous counterpart of apb's `SLV_MEM`). Every frame window it fills is
+published on `drv.sent_port` at the falling edge that starts it - idle
+frames too, marked `item.idle` - so a scoreboard can account for every
+frame, all-zero ones included.
 
 The monitor (`mon/odve_i2s_mon`) rebuilds every frame from the pins
 (rising-edge sampling), publishes it on `item_collected_port`, samples the
 covergroup `odve_i2s_cg` (in `odve_i2s_agent_pkg`, `ifdef ODVE_COV_NATIVE`)
 and reports protocol errors: `I2S_WS` (WS glitch / misaligned),
-`I2S_FRAME` (frame length), `I2S_X`, `I2S_PAD`, `I2S_MONO`, `I2S_TIMING`
-(SCK duty >= 0.35T, SD/WS set-up >= 0.2T), `I2S_CONTENTION`.
+`I2S_FRAME` (frame length), `I2S_X` (SCK/SD/WS at a sampling edge, output
+enables - before any 2-state conversion), `I2S_PAD`, `I2S_MONO`,
+`I2S_TIMING` (SCK duty >= 0.35T, SD/WS set-up >= 0.2T), `I2S_CONTENTION`.
+
+Bus reset (`rst_n` low at any time, also mid-frame): the transmitter drops
+the frame in progress - the item, already taken from the sequencer, gets
+`item.aborted = 1` and is counted in `drv.n_abort`; an item still waiting
+for its gap is kept - and drives SD 0; a controller holds SCK high and WS at
+its idle level, then restarts framing as at power-up; a target and the
+monitor discard the partial frame without an error (`mon.n_rst_drop`) and
+resynchronise on the next frame start (also when the controller stopped SCK
+during the reset: both count falling `rst_n` edges). No coverage sample is
+taken for a dropped frame. In this TB `rst_n` also resets the DUT, and the
+scoreboard flushes its expectations and its DUT model (see `vrf/tb/env/scb.sv`).
 
 ## Layout
 
@@ -76,8 +90,14 @@ via `` `odve_rand ``, an item stream spawned per frame).
   port B transmitter, each clock controller or target (config pins); output
   slot k = saturating -(input slot k^1); one frame of buffering, idle frames
   on underrun.
-- Scoreboard `vrf/tb/env/scb.sv`: driver-sent vs. port A monitor (agent TX
-  vs. monitor/receiver agent) and reference model vs. port B monitor.
+- Scoreboard `vrf/tb/env/scb.sv`, frame-indexed (an all-zero frame is
+  audio, never skipped): port A pairs each monitor frame with the driver
+  frame loaded (n - 1/2) SCK periods earlier; port B runs a clock-level
+  model of the DUT's one-frame buffer (ready/load latencies of the
+  synchronisers, idle windows, overruns) and compares every port B frame
+  and, at every frame and at the end, the DUT's `cnt_rx`/`cnt_tx`/
+  `cnt_overrun` (wired through `dut_cfg_if`) with the model's (`SCB_CNT`) -
+  the only way to tell a processed zero frame from an idle window.
 - Plusargs (`vrf/tb/env/cc.sv`, override the test's choices):
 
 | Plusarg | Values | Meaning |
@@ -116,9 +136,12 @@ make run TESTNAME=i2s_lj_test RUN_OPTS+='+i2s_a_clk=rx +i2s_b_clk=rx'
 | `i2s_gen_test` | autonomous transmitter (`SRC_GEN`) | 020 |
 | `i2s_ws_err_test` | WS glitch / frame one SCK short, must be detected; recovery | 010, 011, 012 |
 | `i2s_timing_err_test` | DUT target transmitter at T = 80 ns violates tsr, must be detected | 014 |
+| `i2s_zero_test` / `i2s_alt_test` / `i2s_silence_test` / `i2s_impulse_test` | all-zero data frames; zero/non-zero alternating; 24 frames of silence between data; one +full-scale sample in silence | 019, 027 |
+| `i2s_reset_test` | 3 bus resets mid-traffic (frame start, middle of slot 0, last bits of the frame); DUT counters 0 after each, traffic checked after each | 028 |
+| `i2s_x_test` | X on the DUT's port B SD for one SCK period, 3 times; exactly 3 `I2S_X` (ModelSim; skipped on Verilator) | 023 |
 
 `vrf/work/rlist/submit.list` runs them over formats, word lengths and all
-clock-role combinations (36 runs); `mini.list` has one I2S run. The
+clock-role combinations (51 runs); `mini.list` has one I2S run. The
 requirement -> run table is in doc/req.md.
 
 ## Known limitations

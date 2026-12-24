@@ -32,6 +32,7 @@ a standalone testbench against an RTL SPI slave. Protocol summary:
 | `dev[i]` | mode 0, MSB, 8-bit | format of chip select `i`; share the same objects between all cfgs on a bus |
 | `half_period`, `lead`, `trail`, `idle` | 4 | master timing in system clock cycles (SCK half period, tL, tT, tI) |
 | `min_lead`, `min_trail`, `min_idle` | 0 (= `half_period`) | monitor limits |
+| `miso_release` | 4 | monitor: cycles a slave may keep its MISO enable on after its `cs_n` rose (`SPI_MISO_REL`; the RTL slave takes 3) |
 | `slv_cs`, `slv_id`, `slv_nbytes` | 0, `0xA5`, 64 | slave: chip select answered, ID byte, register file size |
 
 Item knobs for the master: `word_gap` (idle cycles between words), `lead` /
@@ -47,6 +48,19 @@ slave needs >= 4).
 share one format per chip select; `env.set_format()` changes it between
 frames.
 
+## Bus reset
+
+`rst_n` (the interface's reset input) may fall at any time; doc/spec.md
+"Bus reset" has the contract. The master driver drops the frame in
+progress (the item comes back with `rst_cut = 1` after the release); the
+slave driver releases MISO, abandons the frame and clears its register
+file (a `slv_reset` request to the responding sequence in SEQ mode); the
+monitor discards the partial frame and publishes a marker item
+(`rst_mark = 1`) instead, so a scoreboard can flush in order with the
+frames; no coverage is sampled for a cut frame. A test raises a reset
+through `vif.rst_req` (top pulses rst_n for 4 cycles;
+`base_test::pulse_reset()`).
+
 ## Running
 
 ```bash
@@ -54,7 +68,7 @@ cd odve/comp/agents/spi/vrf/work/run
 source sourceme
 make aclean all run TESTNAME=mode_test                   # ModelSim/Questa
 make aclean all run TESTNAME=mode_test VERILATOR=1       # Verilator
-./regress.py submit -j 2 -exer                           # 13 runs
+./regress.py submit -j 2 -exer                           # 17 runs
 ./regress.py submit -j 2 -exer -ropts="VERILATOR=1"
 ./regress.py submit -j 2 -cov -ropts="VERILATOR=1"       # + functional coverage
 ```
@@ -68,7 +82,9 @@ make aclean all run TESTNAME=mode_test VERILATOR=1       # Verilator
 | `burst_test` - whole-file frames, wrap, over-length, command-only, inter-word gaps | dut, seq | 005-007, 016, 017, 019, 020, 022 |
 | `b2b_test` - minimum tL/tT/tI, SCK half periods 4/5/9, alternating slaves | dut, mem | 008, 010-012, 021, 023, 024 |
 | `abort_test` - `cs_n` raised mid-word, read back | dut, mem | 015, 021 |
-| `err_test` - injected tL/tT/tI, CPOL, double select, contention, undriven MISO; each must be reported | dut | 001, 009-014 |
+| `err_test` - injected tL/tT/tI, CPOL, double select, contention, undriven MISO, MISO driven by a deselected slave, MOSI moved after a sampling edge; each must be reported | dut | 001-003, 009-014 |
+| `reset_test` - four bus resets: command word, write data word, read data word, inter-word gap; all registers 0 and traffic after each | dut, mem, seq | 006-008, 016-018, 021, 022, 028 |
+| `xz_test` - MOSI X for one bit of two reads: `SPI_XZ` twice (ModelSim; skipped on Verilator) | dut | 029 |
 
 ## Known limitations
 

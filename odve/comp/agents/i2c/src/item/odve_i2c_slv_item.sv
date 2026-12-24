@@ -4,6 +4,8 @@
 //   I2C_EV_WRITE  a byte was written to it: ack?
 //   I2C_EV_READ   the controller wants the next byte: data
 //   I2C_EV_STOP   the transfer is over (STOP, or aborted/timed out): no answer used
+//   I2C_EV_RESET  the bus reset (rst_n) was asserted: the target returns to its
+//                 reset state (odve_i2c_slv_model::bus_reset); no answer used
 class odve_i2c_slv_item extends uvm_sequence_item;
     `uvm_object_utils(odve_i2c_slv_item)
 
@@ -33,6 +35,7 @@ class odve_i2c_slv_item extends uvm_sequence_item;
             I2C_EV_ADDR:  return $sformatf("ADDR 0x%0h%s %s%s -> %s", addr, addr10 ? "(10)" : "", rw ? "R" : "W", restart ? " Sr" : "", ack ? "ACK" : "NACK");
             I2C_EV_WRITE: return $sformatf("WRITE[%0d] %02h -> %s", idx, data, ack ? "ACK" : "NACK");
             I2C_EV_READ:  return $sformatf("READ[%0d] -> %02h", idx, data);
+            I2C_EV_RESET: return "RESET";
             default:      return $sformatf("STOP%s%s", abort ? " abort" : "", tmo ? " timeout" : "");
         endcase
     endfunction

@@ -48,6 +48,7 @@ class odve_mdio_agent extends uvm_agent;
             slv_drv.vif = cfg.vif;
             slv_drv.cfg = cfg;
             if (slv_sqr != null) begin
+                slv_sqr.cfg = cfg;
                 slv_drv.seq_item_port.connect(slv_sqr.seq_item_export);
                 slv_drv.req_port.connect(slv_sqr.req_fifo.analysis_export);
             end

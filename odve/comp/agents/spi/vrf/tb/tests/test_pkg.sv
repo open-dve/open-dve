@@ -18,6 +18,8 @@ package test_pkg;
     `include "b2b_test.sv"
     `include "abort_test.sv"
     `include "err_test.sv"
+    `include "reset_test.sv"
+    `include "xz_test.sv"
 endpackage
 
 `endif

@@ -15,8 +15,11 @@ class mode_test extends base_test;
             for (int m = 0; m < 4; m++)
                 for (int l = 0; l < 2; l++)
                     foreach (bits[b]) begin
+                        int unsigned addr, nwords;
                         fmt(cs, m[1], m[0], l[0], bits[b]);
-                        wr_rd(s, cs, rng.below(64), rng.urand(1, 3));
+                        addr   = rng.below(64);           // one draw per statement (rand/README rule 4)
+                        nwords = rng.urand(1, 3);
+                        wr_rd(s, cs, addr, nwords);
                         s.cs = cs;
                         s.n  = 2;
                         s.max_words = 4;

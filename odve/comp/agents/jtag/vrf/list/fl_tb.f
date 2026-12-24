@@ -12,9 +12,13 @@ ${ODVE}/comp/common/cov/odve_cov_final.sv
 // before the agent, whose item draws from it
 ${ODVE}/comp/common/rand/odve_rand_pkg.sv
 
+// transaction trace for cross-simulator comparison (+ODVE_TR_TRACE, comp/common/trace)
+${ODVE}/comp/common/trace/odve_tr_trace_pkg.sv
+
 -f ${ODVE}/comp/agents/jtag/list/agent.f
 -f ${ODVE}/comp/agents/jtag/list/seq.f
 
+${ODVE}/comp/agents/jtag/vrf/tb/jtag_pins_if.sv
 ${ODVE}/comp/agents/jtag/vrf/tb/env/env_pkg.sv
 ${ODVE}/comp/agents/jtag/vrf/tb/tests/test_pkg.sv
 

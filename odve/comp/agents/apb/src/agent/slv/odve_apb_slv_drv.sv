@@ -47,12 +47,18 @@ class odve_apb_slv_drv extends uvm_driver #(odve_apb_item);
         return rsp;
     endfunction
 
-    virtual task run_phase(uvm_phase phase);
+    // Reset in the middle of a transfer: the slave-side outputs go idle at
+    // once, a response in progress is dropped (SEQ mode: item_done so the
+    // responding sequence is not left hanging), and the slave's state goes
+    // back to its reset value like the RTL slave's registers: MEM mode clears
+    // its memory and wait-state counter here, SEQ mode tells the responding
+    // sequence with an is_reset notice on req_port (it clears its memory and
+    // does not answer the notice).
+    int unsigned n_resets = 0;
+    bit          have_rsp = 0;
+
+    task serve();
         odve_apb_item req, rsp;
-        vif.s_pready  <= 1'b0;
-        vif.s_prdata  <= '0;
-        vif.s_pslverr <= 1'b0;
-        wait (vif.rst_n === 1'b1);
         forever begin
             @(posedge vif.clk);
             if (vif.psel === 1'b1 && vif.penable === 1'b0) begin      // SETUP seen at this edge
@@ -65,6 +71,7 @@ class odve_apb_slv_drv extends uvm_driver #(odve_apb_item);
                 end else begin
                     req_port.write(req);              // the responding sequence picks it up ...
                     seq_item_port.get_next_item(rsp); // ... and answers, zero time later
+                    have_rsp = 1;
                 end
                 repeat (rsp.wait_states) begin
                     vif.s_pready <= 1'b0;
@@ -76,9 +83,47 @@ class odve_apb_slv_drv extends uvm_driver #(odve_apb_item);
                 @(posedge vif.clk);
                 vif.s_pready  <= 1'b0;
                 vif.s_pslverr <= 1'b0;
-                if (cfg.slv_mode == ODVE_APB_SLV_SEQ) seq_item_port.item_done();
+                if (have_rsp) begin
+                    have_rsp = 0;
+                    seq_item_port.item_done();
+                end
                 n_resp++;
             end
+        end
+    endtask
+
+    function void on_reset();
+        vif.s_pready  <= 1'b0;
+        vif.s_prdata  <= '0;
+        vif.s_pslverr <= 1'b0;
+        n_resets++;
+        mem.delete();
+        n_resp = 0;
+        if (cfg.slv_mode == ODVE_APB_SLV_SEQ) begin
+            odve_apb_item note = odve_apb_item::type_id::create("reset");
+            note.is_reset = 1;
+            req_port.write(note);
+        end
+    endfunction
+
+    virtual task run_phase(uvm_phase phase);
+        vif.s_pready  <= 1'b0;
+        vif.s_prdata  <= '0;
+        vif.s_pslverr <= 1'b0;
+        forever begin
+            wait (vif.rst_n === 1'b1);
+            fork begin   // own process: the disable reaches only the threads forked here
+                fork
+                    serve();
+                    @(negedge vif.rst_n);
+                join_any
+                disable fork;
+            end join
+            if (have_rsp) begin
+                have_rsp = 0;
+                seq_item_port.item_done();
+            end
+            on_reset();
         end
     endtask
 endclass

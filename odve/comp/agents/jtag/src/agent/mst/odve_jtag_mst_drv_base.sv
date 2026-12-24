@@ -16,12 +16,14 @@ class odve_jtag_mst_drv_base extends uvm_driver #(odve_jtag_item);
         super.new(name, parent);
     endfunction
 
-    // One TCK cycle with the given TMS/TDI; returns TDO as sampled at the rising edge.
-    task cycle(bit tms, bit tdi, output bit tdo);
+    // One TCK cycle with the given TMS/TDI (tdi_x: drive X on TDI instead,
+    // fault injection); returns TDO as sampled at the rising edge.
+    task cycle(bit tms, bit tdi, output bit tdo, input bit tdi_x = 0);
         repeat (cfg.tck_half) @(posedge vif.clk);
         vif.tck <= 1'b0;
         vif.tms <= tms;
-        vif.tdi <= tdi;
+        if (tdi_x) vif.tdi <= 1'bx;
+        else       vif.tdi <= tdi;
         repeat (cfg.tck_half) @(posedge vif.clk);
         tdo = vif.tdo;
         vif.tck <= 1'b1;
@@ -105,7 +107,7 @@ class odve_jtag_mst_drv_base extends uvm_driver #(odve_jtag_item);
             for (int unsigned i = 0; i < req.len; i++) begin
                 last = (i == req.len - 1);
                 pz   = (req.pause_at != 0 && i == req.pause_at - 1);
-                cycle(last || pz, req.tdi[i], tdo);
+                cycle(last || pz, req.tdi[i], tdo, !ir && cfg.err_x_tdi_at == i + 1);
                 req.tdo[i] = tdo;
                 if (pz) begin                            // Exit1 -> Pause, wait, -> Exit2
                     cyc(1'b0);
@@ -118,6 +120,16 @@ class odve_jtag_mst_drv_base extends uvm_driver #(odve_jtag_item);
         cyc(1'b1);                                       // Exit1/Exit2 -> Update
         cyc(1'b0);                                       // Update -> Run-Test/Idle
         repeat (req.idle) cyc(1'b0);
+    endtask
+
+    // Raw TMS: len TCKs, TMS/TDI from the item bit by bit, TDO sampled per TCK.
+    task do_tms(odve_jtag_item req);
+        bit tdo;
+        req.tdo = '0;
+        for (int unsigned i = 0; i < req.len; i++) begin
+            cycle(req.tms[i], req.tdi[i], tdo);
+            req.tdo[i] = tdo;
+        end
     endtask
 
     virtual task run_phase(uvm_phase phase);
@@ -136,6 +148,7 @@ class odve_jtag_mst_drv_base extends uvm_driver #(odve_jtag_item);
                 JTAG_IR, JTAG_DR: do_scan(req);
                 JTAG_IDLE:      do_idle(req.len);
                 JTAG_GOTO:      goto(req.target);
+                JTAG_TMS:       do_tms(req);
                 default: ;
             endcase
             req.end_state = state;

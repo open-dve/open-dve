@@ -12,7 +12,8 @@
 //   words 1.. read            the same bytes, slave -> master
 //
 // A word cut short by cs_n rising is dropped. A non-multiple-of-8 width
-// moves ceil(bits/8) bytes per word, the top byte truncated.
+// moves ceil(bits/8) bytes per word, the top byte truncated. reset() (the
+// bus reset) clears every register to 0.
 class odve_spi_slv_model extends uvm_object;
     `uvm_object_utils(odve_spi_slv_model)
 
@@ -30,6 +31,12 @@ class odve_spi_slv_model extends uvm_object;
 
     static function int unsigned bytes_per_word(int unsigned bits);
         return (bits + 7) / 8;
+    endfunction
+
+    // the bus reset: every register back to 0 (as the RTL slave)
+    function void reset();
+        mem.delete();
+        start_frame();
     endfunction
 
     function void start_frame();

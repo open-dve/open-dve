@@ -1,8 +1,9 @@
 // Register model of one or more MDIO PHYs (Clause 22) / ports with MMDs
-// (Clause 45). Used three ways: by the slave driver in MEM mode, by the
-// responding sequence in SEQ mode, and by the testbench scoreboard as the
-// reference model of the RTL PHY in vrf/dut - the same register map as
-// that DUT:
+// (Clause 45) - the behaviour of the agent in slave role: used by the slave
+// driver in MEM mode and by the responding sequence in SEQ mode. The
+// testbench scoreboard does NOT use it: it checks this model, like the RTL
+// PHY, against its own expectation model (vrf/tb/env/mdio_ref.sv). The
+// register map is the one of the RTL PHY in vrf/dut:
 //
 // Clause 22, per PHY address in phyads:
 //   0      control      RW, reset ODVE_MDIO_BMCR_RST
@@ -11,6 +12,7 @@
 //   4..31  RW storage, reset 0
 // Clause 45, per port address in prtads, MMDs 1 (PMA/PMD) and 3 (PCS):
 //   address register: set by an address frame, +1 after a post-read-increment read
+//                     (saturates: 65535 stays 65535, IEEE 802.3 45.3)
 //   0      control      RW, reset 0
 //   1      status       RO  ODVE_MDIO_MMD_STAT
 //   2, 3   device ID    RO  id1, id2
@@ -36,6 +38,13 @@ class odve_mdio_phy_model extends uvm_object;
 
     function new(string name = "odve_mdio_phy_model");
         super.new(name);
+    endfunction
+
+    // every register back to its reset value, every address register to 0
+    function void reset();
+        c22.delete();
+        c45a.delete();
+        c45.delete();
     endfunction
 
     function void configure(odve_mdio_cfg cfg);
@@ -109,7 +118,8 @@ class odve_mdio_phy_model extends uvm_object;
             ODVE_MDIO_C45_RD, ODVE_MDIO_C45_RINC: begin
                 a = addr_of(tr.phyad, tr.regad);
                 d = c45_rd(tr.phyad, tr.regad, a);
-                if (tr.kind == ODVE_MDIO_C45_RINC) c45a[{tr.phyad, tr.regad}] = a + 16'd1;
+                // IEEE 802.3 45.3: no increment when the address register holds 65535
+                if (tr.kind == ODVE_MDIO_C45_RINC && a != 16'hFFFF) c45a[{tr.phyad, tr.regad}] = a + 16'd1;
             end
             default: ;
         endcase

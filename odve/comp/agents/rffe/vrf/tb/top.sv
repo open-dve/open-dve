@@ -7,17 +7,23 @@
 // inout/tri): the enabled driver wins, an undriven line keeps its last value
 // (bus keeper, 0 after every bus park). The primary DUT's enable is cut off
 // the line when the slave agent takes its place.
+// rst_n = the power-on reset (3 clocks) AND no bus reset request from the
+// test (rffe_if.rst_req, reset_test): one reset for the RTL slaves, both
+// agents' drivers and the monitor.
 module top;
     import uvm_pkg::*;
     import test_pkg::*;
 
     logic clk   = 1'b0;
-    logic rst_n = 1'b0;
+    logic por_n = 1'b0;
     always #5 clk = ~clk;
     initial begin
         repeat (3) @(posedge clk);
-        rst_n = 1'b1;
+        // non-blocking: the flops clocked by this same edge still see reset (a
+        // blocking release races them - ModelSim and Verilator order it differently)
+        por_n <= 1'b1;
     end
+    wire rst_n = por_n && (rffe_if.rst_req !== 1'b1);
 
     odve_rffe_if rffe_if (.clk(clk), .rst_n(rst_n));
 

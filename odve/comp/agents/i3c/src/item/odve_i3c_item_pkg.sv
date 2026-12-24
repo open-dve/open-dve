@@ -54,6 +54,16 @@ package odve_i3c_item_pkg;
         endcase
     endfunction
 
+    // An address a controller must not hand out as a dynamic address:
+    // 7'h00..7'h07 (7'h02 is the Hot-Join address), the broadcast 7'h7E and
+    // the seven addresses one bit away from it (so a single bit error cannot
+    // turn a broadcast into a private header). Checked 2026-12-22 against
+    // the Linux kernel, drivers/i3c/master.c i3c_bus_init_addrslots(): the
+    // same 15 slots; not against the I3C Basic PDF - see doc/spec.md 4.3.
+    function automatic bit i3c_addr_reserved(bit [6:0] a);
+        return (a <= 7'h07) || a == I3C_BCAST || $countones(a ^ I3C_BCAST) == 1;
+    endfunction
+
     // odd parity bit of a byte (the SDR write T-bit)
     function automatic bit i3c_par8(bit [7:0] b);
         return ~^b;

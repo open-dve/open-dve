@@ -24,14 +24,18 @@ class odve_spi_item extends uvm_sequence_item;
     int unsigned word_gap = 0;        // extra idle sclk cycles between words under one cs_n
     int          abort_after_bits = -1;  // >= 0: raise cs_n after this many bits (inject an abort)
     bit          cpol_err = 0;        // inject: one extra sclk edge so cs_n rises with sclk off its idle level
+    bit          rst_cut  = 0;        // master's result: the bus reset (rst_n) cut this frame, dropped; miso partial
     // --- monitor's view
     int unsigned partial_bits = 0;    // bits of an incomplete last word (cs_n rose mid-word)
     bit [31:0]   partial_mosi;        // that incomplete word, as far as it got (right aligned)
     bit          had_gap  = 0;        // an inter-word pause longer than a bit period was seen
     bit          proto_err = 0;       // the monitor reported a protocol/timing violation in this frame
+    bit          rst_mark  = 0;       // not a frame: rst_n fell (rst_in_frame: a frame on cs was cut and discarded)
+    bit          rst_in_frame = 0;
     int unsigned half_period = 0;     // measured sclk half period (cycles)
     // --- reactive slave's request to its sequence (slave driver, SEQ mode)
     bit          frame_end = 0;       // cs_n rose: mosi holds the whole frame, no word to send
+    bit          slv_reset = 0;       // rst_n fell: back to the reset state (registers 0), no word to send
 
     // --- user_randomize knobs
     odve_rand    rng;
@@ -58,7 +62,9 @@ class odve_spi_item extends uvm_sequence_item;
             bit [31:0] w = rng.u32();
             mosi.push_back(w & mask());
         end
-        word_gap = rng.chance(gap_pct) ? rng.urand(1, 6) : 0;
+        word_gap = 0;
+        if (rng.chance(gap_pct))                                  // one draw per statement
+            word_gap = rng.urand(1, 6);
     endfunction
 
     function string convert2string();
@@ -69,6 +75,8 @@ class odve_spi_item extends uvm_sequence_item;
         s = {s, "]"};
         if (partial_bits) s = {s, $sformatf(" ABORT+%0db", partial_bits)};
         if (proto_err)    s = {s, " PROTO_ERR"};
+        if (rst_cut)      s = {s, " RESET_CUT"};
+        if (rst_mark)     s = rst_in_frame ? $sformatf("RESET (cs%0d frame cut)", cs) : "RESET";
         return s;
     endfunction
 endclass

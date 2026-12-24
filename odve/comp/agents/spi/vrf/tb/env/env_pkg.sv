@@ -2,6 +2,7 @@ package env_pkg;
     `include "uvm_macros.svh"
     `include "odve_macro.sv"
     import uvm_pkg::*;
+    import odve_tr_trace_pkg::*;
     import odve_spi_item_pkg::*;
     import odve_spi_agent_pkg::*;
 

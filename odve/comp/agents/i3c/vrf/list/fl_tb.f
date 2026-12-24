@@ -12,6 +12,9 @@ ${ODVE}/comp/common/cov/odve_cov_final.sv
 // the item package imports it
 ${ODVE}/comp/common/rand/odve_rand_pkg.sv
 
+// transaction trace for cross-simulator comparison (+ODVE_TR_TRACE, comp/common/trace)
+${ODVE}/comp/common/trace/odve_tr_trace_pkg.sv
+
 -f ${ODVE}/comp/agents/i3c/list/agent.f
 -f ${ODVE}/comp/agents/i3c/list/seq.f
 

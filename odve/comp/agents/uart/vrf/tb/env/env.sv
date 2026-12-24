@@ -11,6 +11,8 @@ class env extends uvm_env;
     odve_uart_agent    agt_s;     // slave agent, when +uart_slave=mem|seq
     odve_uart_cfg      cfg_s;
     scb                scb_o;
+    // transaction trace of the master monitor (+ODVE_TR_TRACE -> tr_trace.trc_mst.log)
+    odve_tr_trace #(odve_uart_item) trc;
     virtual uart_tb_if vtb;
 
     function new(string name = "env", uvm_component parent = null);
@@ -46,11 +48,14 @@ class env extends uvm_env;
         scb_o.cfg          = cfg;
         scb_o.vtb          = vtb;
         scb_o.check_status = !cc_o.slave_is_agent();
+        scb_o.fifo_depth   = cc_o.slave_is_agent() ? cfg_s.fifo_depth : 8;   // top.sv: dut #(.DEPTH(8))
+        trc = odve_tr_trace#(odve_uart_item)::type_id::create("trc_mst", this);
     endfunction
 
     virtual function void connect_phase(uvm_phase phase);
         super.connect_phase(phase);
         agt.mon.item_collected_port.connect(scb_o.uart_imp);
+        agt.mon.item_collected_port.connect(trc.analysis_export);
     endfunction
 
     virtual function void end_of_elaboration_phase(uvm_phase phase);

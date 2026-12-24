@@ -3,7 +3,11 @@
 //
 //   * 7-bit address ADDR7 and 10-bit address ADDR10 (UM10204 3.1.11: header
 //     1111 0XX + low byte; after Sr the header with R reaches the target
-//     addressed by the preceding write header), both on the same registers
+//     addressed by the preceding write header), both on the same registers.
+//     The 10-bit selection (matched10) lasts until STOP, or until an Sr is
+//     followed by any address byte other than its own read header (another
+//     7-bit address, the general call, another 10-bit header - including a
+//     write header to a different low byte)
 //   * EEPROM-style access: the first byte written after the address is the
 //     register pointer - NACKed if >= 16 (UM10204 3.1.6, NACK condition 3) -,
 //     further bytes are written from it; reads read from it; the pointer
@@ -68,6 +72,7 @@ module dut #(
                     idx <= 8'h00;
                     addressed <= 1'b0;
                     gc <= 1'b0;
+                    matched10 <= 1'b0;                     // kept only by its own read header below
                     if (rx_data[7:3] == 5'b11110) begin
                         if (rx_data[2:1] == ADDR10[9:8]) begin
                             if (!rx_data[0]) begin
@@ -77,6 +82,7 @@ module dut #(
                                 rx_ack <= 1'b1;            // A3: addressed as transmitter
                                 rx_tx  <= 1'b1;
                                 addressed <= 1'b1;
+                                matched10 <= 1'b1;
                             end
                         end
                     end else if (rx_data == 8'h00) begin

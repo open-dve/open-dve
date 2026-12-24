@@ -11,6 +11,9 @@
 //   words back to back under one cs_n (word_gap extra idle cycles between
 //   them), tT after the last edge cs_n high, tI before the next frame.
 // abort_after_bits / lead / trail / idle / cpol_err on the item inject violations.
+// Bus reset (rst_n falls): the frame in progress is dropped at once (every
+// cs_n high, sclk to the slave's idle level, mosi 0), the item completed
+// after the release with rst_cut = 1 (miso holds the words that arrived).
 class odve_spi_mst_drv_base extends uvm_driver #(odve_spi_item);
     `uvm_component_utils(odve_spi_mst_drv_base)
 
@@ -39,9 +42,39 @@ class odve_spi_mst_drv_base extends uvm_driver #(odve_spi_item);
         tclk = $time - tclk;
         foreach (last_rise[i]) last_rise[i] = 0;
         bus_rise = 0;
+        // every later reset deselects everybody; tI counts from the release
+        fork
+            forever begin
+                wait (vif.rst_n === 1'b0);
+                vif.cs_n <= '1;
+                vif.mosi <= 1'b0;
+                wait (vif.rst_n === 1'b1);
+                foreach (last_rise[i]) last_rise[i] = $time;
+                bus_rise = $time;
+            end
+        join_none
         forever begin
             seq_item_port.get_next_item(req);
-            drive_frame(req);
+            if (vif.rst_n !== 1'b1) wait (vif.rst_n === 1'b1);
+            // the frame, unless rst_n falls first: then it is dropped (all
+            // chip selects high, sclk back to the slave's idle level) and
+            // req.rst_cut tells the sequence; done after the release
+            fork begin
+                fork
+                    drive_frame(req);
+                    wait (vif.rst_n === 1'b0);
+                join_any
+                disable fork;
+            end join
+            if (vif.rst_n !== 1'b1) begin
+                req.rst_cut = 1;
+                `uvm_info(get_name(), $sformatf("bus reset: frame %s dropped", req.convert2string()), UVM_MEDIUM)
+                vif.cs_n <= '1;
+                vif.sclk <= cfg.dev[req.cs].cpol;
+                vif.mosi <= 1'b0;
+                wait (vif.rst_n === 1'b1);
+                @(posedge vif.clk);
+            end
             seq_item_port.item_done();
         end
     endtask

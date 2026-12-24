@@ -14,3 +14,14 @@ i2c_addr10_seq   : TESTNAME=i2c_addr10_test  RUN_OPTS+=+i2c_slave=seq
 i2c_gencall_seq  : TESTNAME=i2c_gencall_test RUN_OPTS+=+i2c_slave=seq
 i2c_stretch_seq  : TESTNAME=i2c_stretch_test RUN_OPTS+=+i2c_slave=seq
 i2c_abort_seq    : TESTNAME=i2c_abort_test   RUN_OPTS+=+i2c_slave=seq
+i2c_sel10        : TESTNAME=i2c_sel10_test
+i2c_sel10_multi  : TESTNAME=i2c_sel10_test   RUN_OPTS+=+i2c_slave=multi
+i2c_sel10_seq    : TESTNAME=i2c_sel10_test   RUN_OPTS+=+i2c_slave=seq
+i2c_reset        : TESTNAME=i2c_reset_test
+i2c_reset_mem    : TESTNAME=i2c_reset_test   RUN_OPTS+=+i2c_slave=mem
+i2c_reset_seq    : TESTNAME=i2c_reset_test   RUN_OPTS+=+i2c_slave=seq
+i2c_nackclk      : TESTNAME=i2c_nackclk_test
+i2c_nackclk_mem  : TESTNAME=i2c_nackclk_test RUN_OPTS+=+i2c_slave=mem
+i2c_nackclk_seq  : TESTNAME=i2c_nackclk_test RUN_OPTS+=+i2c_slave=seq
+i2c_xz           : TESTNAME=i2c_xz_test
+i2c_xz_mem       : TESTNAME=i2c_xz_test      RUN_OPTS+=+i2c_slave=mem
