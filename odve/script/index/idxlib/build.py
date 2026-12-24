@@ -27,6 +27,11 @@ def refresh_units(con, root, cfg):
     store filelists/fl_entries, mark listed files. Returns the unit dicts."""
     units = repo.discover_units(root, cfg)
     env_cache = {}
+    # Every nested list is re-read once per call (the first unit that nests
+    # it gives its env), so an edit to it shows up just like an edit to a
+    # unit's own fl.f; a unit's own list keeps kind 'fl' even when another
+    # unit nests it.
+    done = {u["filelist"] for u in units}
     for u in units:
         env = {}
         if u["sourceme"]:
@@ -36,7 +41,8 @@ def refresh_units(con, root, cfg):
         u["env"] = env
         _store_filelist(con, root, u["filelist"], "fl", u["agent"], env)
         for nested in repo.nested_filelists(root, u["filelist"], env):
-            if con.execute("SELECT 1 FROM filelists WHERE path = ?", (nested,)).fetchone() is None:
+            if nested not in done:
+                done.add(nested)
                 _store_filelist(con, root, nested, "nested", u["agent"], env)
         row = con.execute("SELECT status FROM units WHERE name = ?", (u["name"],)).fetchone()
         if row is None:
@@ -45,15 +51,22 @@ def refresh_units(con, root, cfg):
         else:
             con.execute("UPDATE units SET filelist=?, top=?, agent=?, sourceme=? WHERE name=?",
                         (u["filelist"], u["top"], u["agent"], u["sourceme"], u["name"]))
-    # agent-level lists (list/agent.f etc.) that no unit nests: still resolve them for fl_of_file
-    for fl in sorted(set(repo.rel(root, p) for p in _glob_lists(root)) - {r["path"] for r in con.execute("SELECT path FROM filelists")}):
+    # agent-level lists (list/agent.f etc.) that no unit nests: still resolve
+    # them for fl_of_file - every call too, so an edit to one is not missed
+    for fl in sorted(set(repo.rel(root, p) for p in _glob_lists(root)) - done):
         if repo.excluded(fl, cfg["excludes"]):
             continue
         env = next((u["env"] for u in units if fl.startswith(u["agent"] + "/")), {})
         try:
             _store_filelist(con, root, fl, "other", _agent_of(fl), env)
+            done.add(fl)
         except Exception as e:      # a list that needs an env we do not have
             _say(f"filelist {fl}: {e}")
+    # Lists no unit nests any more, deleted ones, those of a unit that is gone
+    for r in con.execute("SELECT path FROM filelists").fetchall():
+        if r["path"] not in done:
+            con.execute("DELETE FROM fl_entries WHERE filelist = ?", (r["path"],))
+            con.execute("DELETE FROM filelists WHERE path = ?", (r["path"],))
     con.commit()
     return units
 

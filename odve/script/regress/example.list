@@ -1,3 +1,7 @@
-run_name1 : TESTNAME=t1 COMP_DIR=d2 RUN_OPTS+='+arg1=1'
-run_name2 : TESTNAME=t2 COMP_DIR=d1 RUN_OPTS+='+arg2=2'
-run_name3 : TESTNAME=t3 COMP_DIR=d1 RUN_OPTS+='+arg2=3'
+# <run name> : <make variables for this run>
+# The run name is its RUN_DIR (unless the entry or -ropts sets RUN_DIR=; two
+# entries may not end up in the same one). regress.py compiles once, so an
+# entry cannot set its own COMP_DIR: move the whole build with -ropts instead.
+run_name1 : TESTNAME=t1 RUN_OPTS+='+arg1=1'
+run_name2 : TESTNAME=t2 RUN_OPTS+='+arg2=2'
+run_name3 : TESTNAME=t3 RUN_OPTS+='+arg2=3' TIMEOUT=30 SEED=101

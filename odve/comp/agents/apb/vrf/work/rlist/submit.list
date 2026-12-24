@@ -4,3 +4,7 @@ apb_rw     : TESTNAME=rw_test
 apb_rw_mem : TESTNAME=rw_test RUN_OPTS+=+apb_slave=mem
 apb_rw_seq : TESTNAME=rw_test RUN_OPTS+=+apb_slave=seq
 apb_cov_emu : TESTNAME=cov_emu_test RUN_OPTS+=+apb_slave=cov
+apb_reset     : TESTNAME=reset_test
+apb_reset_mem : TESTNAME=reset_test RUN_OPTS+=+apb_slave=mem
+apb_reset_seq : TESTNAME=reset_test RUN_OPTS+=+apb_slave=seq
+apb_xz        : TESTNAME=xz_test RUN_OPTS+=+apb_inject_x=4

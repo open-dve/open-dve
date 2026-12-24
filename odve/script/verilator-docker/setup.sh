@@ -23,7 +23,9 @@
 # Exit codes: 0 ok, 1 environment not usable, 2 bad usage.
 set -euo pipefail
 
-IMAGE="${VERILATOR_DOCKER_IMAGE:-verilator/verilator:latest}"
+# Pinned (also in bin/verilator): the version the repo is tested with, the
+# same as the portable bundle. Override with --image or VERILATOR_DOCKER_IMAGE.
+IMAGE="${VERILATOR_DOCKER_IMAGE:-verilator/verilator:v5.054}"
 MODE=pull
 LOAD_FILE=""
 INSTALL_ENGINE=0

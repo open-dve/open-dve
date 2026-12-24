@@ -139,7 +139,8 @@ With `FCOV=1` the build gains one step before analysis: target `covgen`
 + `covmap.json`; `odve_cov_pkg.sv` includes that `.svh` under `ODVE_FCOV`
 (`+incdir+$(COMP_DIR)/cov`). The step **never fails the build** on a model
 problem (§4.1): it always writes a valid include, replacing anything it
-could not understand by a stub and a warning.
+could not understand by a stub and a warning. Only a crash of the script
+itself fails it (§4.1, end).
 
 Default build stays exactly as today: no defines, no collector, no coverage
 flags. `regress.py -cov` adds `FCOV=1` to `-ropts` and runs the report step.
@@ -213,8 +214,11 @@ coverpoints, per-instance options — makes the whole group **unsupported**:
 unsupported 'binsof ... intersect'`, generates a **stub** class whose
 `sample()` does nothing (and warns once at run time), and exits 0. A
 `sample` macro naming a group with no `create` gets a stub the same way.
-The build is never broken by the coverage model; a script crash also leaves
-a valid (empty) include behind, written first. Groups that are supported are
+The build is never broken by the coverage model. A script crash (an
+unexpected exception: a bug, an unreadable file) is different: `scan` prints
+the traceback and `[ODVE_COV] error: covgen scan failed`, writes no model and
+exits 1, so the build stops - an empty model in its place would build, run and
+report 0 bins as if that were the coverage. Groups that are supported are
 still collected, so partial models degrade gracefully.
 
 Several instances of a component mean several objects of the same group
@@ -242,7 +246,13 @@ in it for inspection — both feed the same internal model object.
 
 `pid bin count`, **non-zero bins only**; `count` is 1 in `COVCNT=1` mode.
 The header carries the test name, run name, seed and simulator — that is
-where per-test attribution comes from. Written by the collector:
+where per-test attribution comes from. (As implemented the counter lines are
+`idx count` and the provenance is one line `# exec <id> seed <n> run <dir>`,
+`-` for an unknown value: `+odve_cov_exec/seed/run`, set by `cov.mk` from
+`ODVE_EXEC_ID`, `SEED` and `RUN_DIR`. `regress.py -cov` merges with
+`--exec <its execution id>`, so a dump an earlier regression left in a run
+dir is skipped, not counted; `make cov` merges every dump as before.)
+Written by the collector:
 
 - at `final` (normal end), and
 - as a **checkpoint every `COVEVERY` samples** (§7). A rewrite in place would

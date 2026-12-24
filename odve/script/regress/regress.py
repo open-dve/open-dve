@@ -12,9 +12,18 @@ seed (make's SEED, see script/common/run.mk) unless -ropts="SEED=<n>" or the
 list entry pins one; the seed is shown on each status line and, with -exer,
 with the command that re-runs the failure under it. Each run is also capped at
 TIMEOUT minutes by the Makefiles (default 180, see script/common/run.mk);
-a run killed on the clock says so in its verdict."""
+a run killed on the clock says so in its verdict.
+
+Every regression has an execution id (<list>-<UTC time>-<hex>), exported to
+the compile and every run as ODVE_EXEC_ID (cov.mk writes it into each
+cov.dump header, and the -cov merge takes only dumps carrying it), and leaves
+two files in the work dir (manifest.py): regress_<list>.manifest.json (id,
+time, git rev + dirty flag, simulator + version, -ropts, list, and per run its
+name, test, seed, run dir, verdict, reason, duration, command) and
+regress_<list>.junit.xml (one testcase per list entry, for CI)."""
 import sys
 import argparse
+import glob
 import json
 import os
 import re
@@ -37,6 +46,7 @@ from readlist  import readlist
 from list2json import list2json
 from jobrunner import JobRunner
 from runlog    import parse_run_log, extract_error
+import manifest as mf
 
 
 def seed_tag(status):
@@ -150,11 +160,35 @@ def main():
         exit(1)
     print(json.dumps(cmdsj, indent=4))
 
+    try:
+        run_dirs = l2j.resolve(cmdsj, args.ropts)
+    except ValueError as e:
+        print(f"Bad regression list {tlist} (with -ropts {args.ropts!r}): {e}")
+        exit(1)
     cmdsl = l2j.gencmd(cmdsj, args.ropts, DEFAULT_PLUSARGS)
     names = list(cmdsj)
     jobs = list(zip(names, cmdsl))
     for name, cmd in jobs:
         print(f"{name}: {cmd}")
+
+    exec_id = mf.new_exec_id(args.top_list)
+    os.environ["ODVE_EXEC_ID"] = exec_id
+    sim = mf.simulator(args.ropts)
+    manifest_path = os.path.join(cwd, f"regress_{args.top_list}.manifest.json")
+    junit_path = os.path.join(cwd, f"regress_{args.top_list}.junit.xml")
+    manifest = {
+        "format": mf.FORMAT, "exec_id": exec_id, "status": "running",
+        "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "finished": None,
+        "host": os.uname().nodename if hasattr(os, "uname") else None,
+        "work_dir": cwd, "list": args.top_list, "list_file": tlist,
+        "ropts": args.ropts, "max_jobs": maxj, "no_comp": args.no_comp,
+        "cov": args.cov, "ccov": args.ccov, "default_plusargs": DEFAULT_PLUSARGS,
+        "simulator": sim, "simulator_version": mf.simulator_version(sim),
+        "git": mf.git_info(odve), "compile": None, "jobs": [],
+    }
+    mf.write_json(manifest_path, manifest)
+    print(f"execution id: {exec_id} ({sim}: {manifest['simulator_version']}; "
+          f"git {manifest['git']['rev'] or '?'}{' dirty' if manifest['git']['dirty'] else ''})")
 
     if args.ropts:
         print(f"extra make args (-ropts): {args.ropts}")
@@ -169,16 +203,31 @@ def main():
         print_output(result, args.tail)
         print(f"{THIN}\ncompile: {'OK' if result.returncode == 0 else 'FAIL'} "
               f"(exit {result.returncode}, {result.seconds:.1f}s)")
+        manifest["compile"] = {"cmd": comp_cmd, "returncode": result.returncode,
+                               "seconds": round(result.seconds, 3)}
         if result.returncode != 0:
+            manifest.update(status="compile failed", finished=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+            mf.write_json(manifest_path, manifest)
+            compile_job = {"name": "compile", "test": "compile", "verdict": "FAIL",
+                           "reason": f"compile failed (exit {result.returncode})",
+                           "seconds": result.seconds, "cmd": comp_cmd}
+            mf.write_junit(junit_path, args.top_list, exec_id, [compile_job],
+                           {"simulator": sim, "git_rev": manifest["git"]["rev"]}, manifest["started"])
             print("Compile failed (see output above) -- aborting regression run.")
             exit(1)
+
+    # What a run dir may hold from an earlier regression: the verdict is read
+    # from run.log and the coverage report takes every dump it finds, so a run
+    # that dies before writing its own must not leave the old ones standing in.
+    for name in names:
+        clear_outputs(os.path.join(cwd, run_dirs[name]))
 
     statuses = {}
 
     def on_done(result, done, total):
         """Called as each run finishes: judge it from its log, print the status
         line and (unless -quiet) the log itself, then let the others continue."""
-        log = os.path.join(cwd, list2json.run_dir(result.name, cmdsj[result.name]["cmd"]), "run.log")
+        log = os.path.join(cwd, run_dirs[result.name], "run.log")
         status = parse_run_log(log, result.returncode)
         statuses[result.name] = (status, result, log)
         print(f"\n{RULE}")
@@ -233,27 +282,74 @@ def main():
         else:
             print("-exer: every run passed, no errors to extract.")
 
+    # The record of this execution: manifest + JUnit, before coverage (which
+    # never changes the verdict) so a coverage crash cannot lose them.
+    jobs_rec = []
+    for name in names:
+        status, result, log = statuses[name]
+        jobs_rec.append({
+            "name": name, "test": mf.make_var(cmdsj[name]["cmd"] + " " + args.ropts, "TESTNAME"),
+            "seed": status.seed, "run_dir": os.path.join(cwd, run_dirs[name]), "log": log,
+            "verdict": status.verdict, "reason": status.reason,
+            "error": None if status.passed else extract_error(log, status.reason),
+            "timed_out": status.timed_out, "seconds": round(result.seconds, 3),
+            "returncode": result.returncode, "cmd": result.command,
+            "repro": repro_cmd(result, status)})
+    manifest.update(status="failed" if failed else "passed", jobs=jobs_rec,
+                    finished=time.strftime("%Y-%m-%dT%H:%M:%S%z"), seconds=round(elapsed, 3),
+                    passed=len(names) - len(failed), failed=len(failed))
+    mf.write_json(manifest_path, manifest)
+    mf.write_junit(junit_path, args.top_list, exec_id, jobs_rec,
+                   {"simulator": sim, "simulator_version": manifest["simulator_version"],
+                    "git_rev": manifest["git"]["rev"], "git_dirty": manifest["git"]["dirty"],
+                    "ropts": args.ropts, "work_dir": cwd}, manifest["started"])
+    print(f"manifest: {manifest_path}\njunit   : {junit_path}")
+
     if args.cov or args.ccov:
-        coverage_report(args, names, cmdsj)
+        coverage_report(args, names, run_dirs, exec_id)
 
     if failed:
         print("One or more regression runs failed: " + ", ".join(failed))
         exit(1)
 
 
-def coverage_report(args, names, cmdsj):
+# Files a run leaves in its directory that a later regression must not
+# mistake for its own: the log the verdict comes from, the functional-coverage
+# dump and its checkpoints (cov.dump.0/1), the code-coverage databases.
+STALE_OUTPUTS = ("run.log", "cov.dump", "cov.dump.*", "coverage.dat", "cov.ucdb")
+
+
+def clear_outputs(run_dir):
+    """Remove an earlier run's outputs (STALE_OUTPUTS) from run_dir, if any."""
+    for pat in STALE_OUTPUTS:
+        for path in glob.glob(os.path.join(run_dir, pat)):
+            try:
+                os.remove(path)
+            except OSError as e:
+                print(f"warning: cannot remove stale {path}: {e}")
+
+
+def coverage_report(args, names, run_dirs, exec_id=None):
     """After the runs: merge the dumps (and the Verilator coverage.dat files)
     into cov/ and print one line. Coverage trouble never changes the exit
     code - the tests decide that - but it is said out loud."""
     covgen = os.path.join(odve, "script", "cov", "covgen.py")
     out = os.path.join(cwd, "cov")
-    run_dirs = [os.path.join(cwd, list2json.run_dir(n, cmdsj[n]["cmd"])) for n in names]
+    run_dirs = [os.path.join(cwd, run_dirs[n]) for n in names]
     print(f"\n{RULE}")
     if args.cov:
-        covmap = os.path.join(cwd, "build", "cov", "covmap.json")
+        # where cov.mk's acov wrote the model: $(COMP_DIR)/cov, COMP_DIR=build
+        # unless -ropts moved it
+        comp_dir = list2json.last_var(args.ropts, "COMP_DIR") or "build"
+        covmap = os.path.join(cwd, comp_dir, "cov", "covmap.json")
         dbfile = os.path.join(out, "cov.db.json")
         os.makedirs(out, exist_ok=True)
-        r = subprocess.run([sys.executable, covgen, "merge", covmap] + run_dirs + ["-o", dbfile],
+        # a database from an earlier regression must not pass for this one's
+        if os.path.exists(dbfile):
+            os.remove(dbfile)
+        # --exec: a dump an earlier execution left in a run dir is not ours
+        r = subprocess.run([sys.executable, covgen, "merge", covmap] + run_dirs + ["-o", dbfile]
+                           + (["--exec", exec_id] if exec_id else []),
                            capture_output=True, text=True)
         for line in (r.stdout + r.stderr).splitlines():
             if "skipped" in line:
@@ -261,6 +357,9 @@ def coverage_report(args, names, cmdsj):
         if not os.path.isfile(dbfile):
             print("coverage: merge failed:\n" + (r.stdout + r.stderr).strip())
             return
+        if r.returncode != 0:
+            # merge still writes what it could: report it, but say it is partial
+            print(f"coverage: merge exited {r.returncode} - some dumps were not merged (see 'skipped' above)")
         cmd = [sys.executable, covgen, "report", dbfile, "-o", out, "-q"]
         if args.ccov:
             dats = [d for d in run_dirs if os.path.isfile(os.path.join(d, "coverage.dat"))]

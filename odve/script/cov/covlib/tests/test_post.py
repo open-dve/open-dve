@@ -24,9 +24,11 @@ COVMAP = {
 }
 
 
-def dump(path, test, counts, tag="final", hsh="h1", samples=10):
+def dump(path, test, counts, tag="final", hsh="h1", samples=10, exec_id=None, seed="7"):
     with open(path, "w") as f:
         f.write(f"# odve-cov 1\n# model m hash {hsh}\n# test {test} covcnt 32 n 7\n# samples {samples}\n")
+        if exec_id is not None:
+            f.write(f"# exec {exec_id} seed {seed} run r\n")
         for i, c in counts.items():
             f.write(f"{i} {c}\n")
         f.write(f"# end {tag}\n")
@@ -49,6 +51,31 @@ class TestDb(unittest.TestCase):
         t = db.bin_table(COVMAP)
         self.assertEqual(sorted(t), [0, 1, 2, 3])
         self.assertTrue(t[3]["cross"])
+
+    def test_merge_exec_id_skips_stale_dumps(self):
+        cur = self.run_dir("t_cur")                   # this execution, final dump
+        dump(os.path.join(cur, "cov.dump"), "t1", {0: 1}, exec_id="E2", seed="42")
+        mixed = self.run_dir("t_mixed")               # old final + this execution's checkpoint
+        dump(os.path.join(mixed, "cov.dump"), "t2", {1: 5}, exec_id="E1")
+        dump(os.path.join(mixed, "cov.dump.1"), "t2", {2: 1}, tag="3", exec_id="E2")
+        old = self.run_dir("t_old")                   # only an earlier execution's dump
+        dump(os.path.join(old, "cov.dump"), "t3", {3: 1}, exec_id="E1")
+        noid = self.run_dir("t_noid")                 # pre-P2 dump, no exec line
+        dump(os.path.join(noid, "cov.dump"), "t4", {3: 1})
+        database, msgs, ok = db.merge(COVMAP, [cur, mixed, old, noid], exec_id="E2")
+        self.assertFalse(ok)
+        by = {x["idx"]: x for x in database["bins"]}
+        self.assertEqual([by[i]["count"] for i in range(4)], [1, 0, 1, 0])
+        runs = {r["run"]: r for r in database["runs"]}
+        self.assertEqual(sorted(runs), ["t_cur", "t_mixed"])
+        self.assertEqual(runs["t_mixed"]["kind"], "checkpoint 3")
+        self.assertEqual((runs["t_cur"]["exec"], runs["t_cur"]["seed"]), ("E2", "42"))
+        self.assertEqual(database["exec"], "E2")
+        self.assertTrue(any("t_old" in m and "execution E1" in m for m in msgs))
+        # without an id (make cov) every complete dump counts, as before
+        database, _, ok = db.merge(COVMAP, [cur, mixed, old, noid])
+        self.assertTrue(ok)
+        self.assertEqual(len(database["runs"]), 4)
 
     def test_merge_attribution_at_least_and_checkpoint(self):
         a = self.run_dir("t_a")

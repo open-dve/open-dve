@@ -120,5 +120,49 @@ class TestEmit(unittest.TestCase):
         self.assertEqual(gen.sv_long(7), "7")
 
 
+class TestScan(unittest.TestCase):
+    """covgen.py scan end to end: an unsupported group is a stub and exit 0,
+    an unexpected exception is exit 1 with no model written."""
+
+    def _scan(self, d, sv):
+        import argparse
+        import contextlib
+        import io
+        import covgen
+        src = os.path.join(d, "t.sv")
+        with open(src, "w") as f:
+            f.write("`ifdef ODVE_COV_NATIVE\n" + textwrap.dedent(sv) + "\n`endif\n")
+        fl = os.path.join(d, "t.f")
+        with open(fl, "w") as f:
+            f.write(src + "\n")
+        out = os.path.join(d, "cov")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = covgen.cmd_scan(argparse.Namespace(f=[fl], out=out, model="t"))
+        return rc, out, err.getvalue()
+
+    def test_unsupported_group_is_stub_and_success(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, err = self._scan(d, """
+                covergroup weird @(posedge clk);
+                  cp: coverpoint x;
+                endgroup
+            """)
+            self.assertEqual(rc, 0)
+            self.assertIn("skipped", err)
+            self.assertTrue(os.path.isfile(os.path.join(out, "covmap.json")))
+
+    def test_crash_fails_without_model(self):
+        from unittest import mock
+        import covgen
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(covgen, "parse_file", side_effect=RuntimeError("boom")):
+            rc, out, err = self._scan(d, SV)
+            self.assertEqual(rc, 1)
+            self.assertIn("covgen scan failed", err)
+            self.assertIn("boom", err)
+            self.assertFalse(os.path.isfile(os.path.join(out, "covmap.json")))
+
+
 if __name__ == "__main__":
     unittest.main()
